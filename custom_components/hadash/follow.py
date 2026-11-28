@@ -376,10 +376,14 @@ class Follow:
         return any(r.item for r in self._live_reports() if r.screen == screen)
 
     def _music_players(self) -> list[Any]:
+        from .spotify import is_spotify
+
         return [
             s
             for s in self.hass.states.async_all("media_player")
-            if s.state == "playing" and s.attributes.get("device_class") != "tv" and int(s.attributes.get("supported_features") or 0) & GROUPING
+            if s.state == "playing"
+            and s.attributes.get("device_class") != "tv"
+            and (int(s.attributes.get("supported_features") or 0) & GROUPING or is_spotify(self.hass, s.entity_id))
         ]
 
     def _platform(self, entity_id: str) -> str:
@@ -412,7 +416,21 @@ class Follow:
             title = str(r.item.get("title") or "")
             found.append(Candidate(str(r.item.get("kind")), title, area or "", report=r))
         if here:
+            # Spotify first: it moves the music to any Connect speaker of this room, of any brand (spotify.py).
+            from .spotify import is_spotify, same_song, sources_by_area, where_now
+
+            by_spotify: set[str] = set()
             for s in self._music_players():
+                if not is_spotify(self.hass, s.entity_id):
+                    continue
+                area = where_now(self.hass, s)
+                if area and area != here and here in sources_by_area(self.hass, s):
+                    title = str(s.attributes.get("media_title") or "")
+                    by_spotify.add(title)
+                    found.append(Candidate("music", title, area, speaker=s.entity_id))
+            for s in self._music_players():
+                if is_spotify(self.hass, s.entity_id) or any(same_song(s.attributes.get("media_title"), t) for t in by_spotify):
+                    continue
                 area = self.entity_area(s.entity_id)
                 if area and area != here and self.speaker_for(here, s):
                     title = str(s.attributes.get("media_title") or s.attributes.get("friendly_name") or "")
@@ -586,6 +604,14 @@ class Follow:
         area = self.area_of(screen)
         if playing is None or playing.state != "playing" or not area:
             return {"ok": False, "say": text(self.hass, "too_late")}
+        from .spotify import is_spotify, move_to
+
+        if is_spotify(self.hass, c.speaker):
+            # One move: Spotify leaves the old speaker and plays on this room's one.
+            self.moved_at[self._key(c)] = time.monotonic()
+            if not await move_to(self.hass, playing, area):
+                return {"ok": False, "say": text(self.hass, "no_speaker")}
+            return {"ok": True, "say": text(self.hass, "music")}
         target = self.speaker_for(area, playing)
         if not target:
             return {"ok": False, "say": text(self.hass, "no_speaker")}

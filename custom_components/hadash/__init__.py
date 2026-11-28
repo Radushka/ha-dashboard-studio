@@ -54,6 +54,7 @@ from .send import async_setup as async_setup_send
 from .hello import async_register as async_register_hello
 from .throw import async_register as async_register_throw
 from .follow import async_setup as async_setup_follow
+from .spotify import async_setup as async_setup_spotify
 from .rooms import async_setup as async_setup_rooms
 from .spots import SpotStore
 from .voice import async_register as async_register_voice
@@ -148,6 +149,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async_register_throw(hass)
     # Room to room (Pro): what you watch or hear comes with you to the next room.
     async_setup_follow(hass)
+    async_setup_spotify(hass)
     # Room presence: the tablets tell which rooms have someone in them, even someone who sits still.
     async_setup_rooms(hass)
     # A tablet as a TV's ears (Pro): the tablet next to the TV hears, the TV listens, shows and answers.

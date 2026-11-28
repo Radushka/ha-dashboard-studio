@@ -1751,6 +1751,45 @@ class TvControlTool(llm.Tool):
         return _Tool._result(data, "error" in data)
 
 
+MUSIC_PROMPT = (
+    "Music from Spotify (play my dinner playlist, play some Miles Davis, put on music in the kitchen) goes to "
+    "play_music: what is the name of a playlist, album or artist from the person's Spotify library, as they said "
+    "it; leave it out to go on with what played last. room only when the person names a room; without it, the "
+    "music plays in the room of the device they talk to. Pause, skip and volume of music stay with tv_control "
+    "and the music controls. Answer with a word or two."
+)
+
+
+async def play_music(hass: HomeAssistant, device_id: str | None, what: str | None, room: str | None) -> dict[str, Any]:
+    """Plays from the Spotify library in the person's room (spotify.py). Pro."""
+    from .room_sound import area_of_device
+    from .spotify import play_music as spotify_play
+
+    return await spotify_play(hass, area_of_device(hass, device_id), what, room)
+
+
+class MusicTool(llm.Tool):
+    """Spotify by voice: a playlist, album or artist by its name, in the room of the person (Pro)."""
+
+    name = "play_music"
+    description = (
+        "Play music from the person's Spotify library in their room. what (optional): the name of a playlist, "
+        "album or artist as the person said it (\"dinner jazz\", \"Miles Davis\"); without it, what played last "
+        "goes on. room (optional): a room the person names (\"in the kitchen\")."
+    )
+    integration = DOMAIN
+    parameters = vol.Schema({vol.Optional("what"): str, vol.Optional("room"): str})
+
+    def __init__(self) -> None:
+        if hasattr(llm, "ToolAnnotations"):
+            self.annotations = llm.ToolAnnotations(read_only=False, destructive=False, idempotent=False, open_world=True)
+
+    async def async_call(self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext) -> Any:
+        args = tool_input.tool_args
+        data = await play_music(hass, getattr(llm_context, "device_id", None), args.get("what"), args.get("room"))
+        return _Tool._result(data, "error" in data)
+
+
 class VideosTool(llm.Tool):
     """The videos of the Videos cards, to play one by voice. Read only, and for anyone (a tablet has no admin)."""
 
@@ -1834,6 +1873,12 @@ class DashboardStudioAPI(llm.API):
         tools: list[llm.Tool] = [NewsTool(), WeatherTool(), ReadingsTool(), HistoryTool(), BriefingTool(),
                                  VideosTool(), PlayVideoTool(), VideoControlTool(), TvControlTool(), OpenOnScreenTool()]
         prompt = f"{NEWS_PROMPT}\n\n{WEATHER_PROMPT}\n\n{HISTORY_PROMPT}\n\n{BRIEFING_PROMPT}\n\n{VIDEO_PROMPT}\n\n{TV_PROMPT}\n\n{OPEN_PROMPT}"
+        # Spotify by voice, only where Home Assistant has Spotify (spotify.py).
+        from .spotify import spotify_players
+
+        if spotify_players(self.hass):
+            tools.append(MusicTool())
+            prompt = f"{prompt}\n\n{MUSIC_PROMPT}"
         # Who is talking to a wall tablet: the person in front of it, or the only person at home.
         if where := _tablet_prompt(self.hass, llm_context):
             prompt = f"{prompt}\n\n{where}"
