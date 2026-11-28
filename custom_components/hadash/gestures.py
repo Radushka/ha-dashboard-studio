@@ -224,15 +224,19 @@ class HandSession:
 
         self.hass, self.target, self.style, self.firetv = hass, target, style, firetv
         # A tablet on the wall sees the person a little farther and lower than the Mac's own camera.
-        # Steps on a wall tablet (a TV in another app, like YouTube): only a pointing finger moves, one step per point,
-        # and a held point steps again only slowly. A swipe would also count the arm going down (Radu, 24 Nov 2026:
-        # one point gave four steps, lowering the hand three more).
-        steps = style == "steps"
+        # Air tap everywhere (Radu, 28 Nov 2026: the pointing "steps" were shelved). On the dashboard the open hand
+        # moves our glow; in another app on the Fire TV ("steps", like YouTube) nothing of ours is on the screen, so
+        # the same hand moves the app's own highlight: each tile's width the glow would travel is one arrow key.
+        # The pinch is OK and the fist is Back, the same as on the dashboard.
         self.reader = GestureReader(Settings(
-            airtap=not steps, pointer=style == "pointer", min_size=0.06, max_y=1.0,
-            swipes=not steps, point_repeat_after=2.0 if steps else Settings.point_repeat_after,
-            point_repeat=1.2 if steps else Settings.point_repeat,
+            airtap=True, pointer=style == "pointer", min_size=0.06, max_y=1.0,
+            # A wall tablet sits under cupboards and a microwave (Radu, 28 Nov): a hand reaching up past it is big
+            # and at the top of the picture. A palm shown to the TV was 0.33-0.54 of the picture's height.
+            wake_hold=1.0, wake_max_size=0.65, wake_min_y=0.12,
         ))
+        self.arrows = style == "steps"
+        self._anchor: tuple[float, float] | None = None
+        self._arrow_at = -9.0
         self.aim_sent: tuple[float, float] | None = None
         # The gestures of this picture, for the tablet to answer with a soft sound (the TV may show another app).
         self.fired: list[str] = []
@@ -255,10 +259,13 @@ class HandSession:
             if g == "ok" and r.tap_at:
                 # Air tap: first put the glow back where the hand was before it closed (not for the drawn hand, which
                 # already stands still there), then tap.
-                if r.shape is None:
+                if r.shape is None and not self.arrows:
                     self.fire("aim", {"x": round(r.tap_at[0], 3), "y": round(r.tap_at[1], 3)})
                 r.tap_at = None
             self.fire(g)
+        if self.arrows:
+            self._arrow(now)
+            return
         if r.aim and (self.aim_sent is None or max(abs(r.aim[0] - self.aim_sent[0]), abs(r.aim[1] - self.aim_sent[1])) > 0.0015):
             self.aim_sent = r.aim
             extra: dict[str, Any] = {"x": round(r.aim[0], 3), "y": round(r.aim[1], 3)}
@@ -267,6 +274,35 @@ class HandSession:
             self.fire("aim", extra)
         elif not r.aim:
             self.aim_sent = None
+
+
+    # In another app: how far the glow travels for one arrow (a part of the screen), and the quickest repeat.
+    ARROW_STEP = 0.2
+    ARROW_GAP = 0.3
+
+    def _arrow(self, now: float) -> None:
+        """The hand's glow, unseen, moves the app's highlight one tile for each step it travels."""
+        aim = self.reader.aim
+        if aim is None:
+            self._anchor = None
+            return
+        if self._anchor is None:
+            self._anchor = aim
+            return
+        if now - self._arrow_at < self.ARROW_GAP:
+            return
+        dx, dy = aim[0] - self._anchor[0], aim[1] - self._anchor[1]
+        if max(abs(dx), abs(dy)) < self.ARROW_STEP:
+            return
+        ax, ay = self._anchor
+        if abs(dx) >= abs(dy):
+            self.fire("right" if dx > 0 else "left")
+            ax, ay = ax + (self.ARROW_STEP if dx > 0 else -self.ARROW_STEP), aim[1]  # a sideways move forgets drift
+        else:
+            self.fire("down" if dy > 0 else "up")
+            ax, ay = aim[0], ay + (self.ARROW_STEP if dy > 0 else -self.ARROW_STEP)
+        self._anchor = (ax, ay)
+        self._arrow_at = now
 
 
 _POINTS = vol.All([vol.Coerce(float)], vol.Length(min=42, max=42))

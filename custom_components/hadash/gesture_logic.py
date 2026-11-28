@@ -63,6 +63,8 @@ class Hand:
 @dataclass
 class Settings:
     wake_hold: float = 0.6  # seconds an open hand is held still to start listening
+    wake_max_size: float = 9.0  # a bigger open hand is too close to wake it: someone reaching past the camera
+    wake_min_y: float = 0.0  # an open hand above this (at the picture's top edge) is reaching up, not talking
     listen: float = 5.0  # seconds it listens after the last gesture
     min_size: float = 0.10  # a smaller hand is too far from the TV
     min_score: float = 0.55  # the model must be this sure of a shape
@@ -78,6 +80,7 @@ class Settings:
     repeat_after: float = 2.5  # ... once it has been held this long: one thumb is one step
     point_repeat_after: float = 1.2  # a finger held pointing steps again after this long ...
     point_repeat: float = 0.9  # ... and then this often (Radu, 24 Nov: 0.6 s "moves really fast")
+    streak_gap: float = 1.0  # a held point or thumb lost for up to this long (or moved a little) goes on, not a new step
     vertical: bool = True  # swipe up and down too (off: only left and right)
     swipes: bool = True  # a moving hand swipes (off: only a pointing finger moves, as for a TV in another app)
     airtap: bool = False  # Air tap: the open hand moves the glow over the screen, the OK sign taps (no swipes)
@@ -159,7 +162,8 @@ class GestureReader:
         blur = next((h for h in hands if h.shape == MOTION), None) if hand is None else None
 
         if not self.listening:
-            if hand and hand.shape == "Open_Palm" and hand.score >= s.wake_score:
+            if (hand and hand.shape == "Open_Palm" and hand.score >= s.wake_score
+                    and hand.size <= s.wake_max_size and hand.y >= s.wake_min_y):
                 if self._palm_since is None or self._palm_at is None or _far(self._palm_at, hand) > s.still:
                     self._palm_since, self._palm_at = now, (hand.x, hand.y)
                 elif now - self._palm_since >= s.wake_hold:
@@ -278,7 +282,7 @@ class GestureReader:
         if action is None:
             return out
         steps = action in REPEATS or action in MOVES
-        if steps and self._streak and self._streak[0] == action and now - self._streak[2] <= 1.0:
+        if steps and self._streak and self._streak[0] == action and now - self._streak[2] <= s.streak_gap:
             # The same thumb, lost for a moment (or moved a little): it goes on from where it was, not a new step.
             self._shape_since, self._shape_done_at = self._streak[1], self._streak[3]
         if self._shape_done_at is None:

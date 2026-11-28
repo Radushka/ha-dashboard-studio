@@ -101,7 +101,7 @@ class Ears:
         return found
 
     def hands_on(self, screen: str) -> bool:
-        """The TV's "Hand gestures" switch in the studio (on unless turned off): may its tablet watch for hands?"""
+        """The TV's "Hand gestures" switch in the studio (beta, off until turned on): may its tablet watch for hands?"""
         layout = getattr(self.hass.data.get(DOMAIN), "layout", None) or {}
         if not isinstance(layout, dict):
             return True
@@ -111,7 +111,7 @@ class Ears:
                 inner = each.get("layout") if isinstance(each.get("layout"), dict) else {}
                 voice = inner.get("voice") or each.get("voice")
                 break
-        return not (isinstance(voice, dict) and voice.get("hands") is False)
+        return isinstance(voice, dict) and voice.get("hands") is True
 
     def awake(self, host: str) -> bool:
         """The Fire TV is on (its media player in Home Assistant), whatever app is in front."""
