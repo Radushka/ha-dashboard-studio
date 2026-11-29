@@ -605,6 +605,9 @@ async def async_setup(hass: HomeAssistant) -> None:
         vol.Required("type"): "hadash/eufy/live",
         vol.Required("entity_id"): cv.entity_id,
         vol.Optional("picture", default=False): bool,
+        # Started by the screen itself (the Cameras page plays its main camera at once), not by a tap: a battery
+        # camera that is not well filled is not woken for it either.
+        vol.Optional("auto", default=False): bool,
     }
 )
 @callback
@@ -619,7 +622,7 @@ def ws_eufy_live(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 
     connection.send_result(msg["id"])
     live = lives(hass).get(msg["entity_id"])
-    if msg["picture"] and not picture_wake_allowed(hass, msg["entity_id"]):
+    if (msg["picture"] or msg["auto"]) and not picture_wake_allowed(hass, msg["entity_id"]):
         # A battery camera that is not well filled never wakes only for a fresh picture: each wake costs battery,
         # and a weak battery stops the camera sending its own pictures and alerts (a doorbell on weak doorbell
         # wiring went from 48 % to 4 % in a day of picture wakes, 29 Nov 2026). It keeps Eufy's own event

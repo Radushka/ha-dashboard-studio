@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Studio TV</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f2ee; --card: #fff; --text: #1d1d1f; --soft: #6e6e73; --accent: #ff9f0a; --line: #e3e0da; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111318; --card: #1c1f26; --text: #f5f5f7; --soft: #9a9aa2; --line: #2b2f38; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; padding: 24px 16px; }
+  main { width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 28px 24px; text-align: center; }
+  .tv { width: 72px; height: 52px; margin: 0 auto 18px; border: 4px solid var(--text); border-radius: 10px; position: relative; }
+  .tv::after { content: ""; position: absolute; left: 50%; bottom: -14px; width: 26px; height: 4px; margin-left: -13px; background: var(--text); border-radius: 2px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  p { margin: 0 0 18px; color: var(--soft); }
+  .code { font: 600 22px/1 ui-monospace, Menlo, monospace; letter-spacing: 3px; margin: 0 0 22px; }
+  button { width: 100%; border: 0; border-radius: 14px; padding: 15px; font: 600 17px/1 inherit; cursor: pointer; }
+  .yes { background: var(--accent); color: #1d1d1f; margin-bottom: 10px; }
+  .no { background: transparent; color: var(--soft); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="tv" aria-hidden="true"></div>
+  <h1 id="title">Studio TV</h1>
+  <p id="say">One moment…</p>
+  <div class="code" id="code" hidden></div>
+  <button class="yes" id="yes" hidden>Show my home on this TV</button>
+  <button class="no" id="no" hidden>Not now</button>
+</main>
+<script>
+(() => {
+  const PATH = "/api/hadash/tv/pair";
+  const $ = (id) => document.getElementById(id);
+  const q = new URLSearchParams(location.search);
+  // Back from Home Assistant's sign-in: our code rides in "state", Home Assistant's own in "code".
+  const back = q.has("state");
+  const pairCode = (back ? q.get("state") : q.get("code") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  const clientId = location.origin + "/";
+  let token = null;
+  let ownRefresh = null;
+
+  function show(title, text, buttons) {
+    $("title").textContent = title;
+    $("say").textContent = text;
+    $("yes").hidden = $("no").hidden = !buttons;
+  }
+
+  async function form(url, data) {
+    const r = await fetch(url, { method: "POST", body: new URLSearchParams(data) });
+    if (!r.ok) throw new Error("sign-in");
+    return r.json();
+  }
+
+  // The Home Assistant app or browser on this phone may be signed in already (same address, same storage).
+  async function signedIn() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("hassTokens") || "null"); } catch (e) {}
+    if (!saved || !saved.access_token) return null;
+    if (saved.expires && saved.expires > Date.now() + 30000) return saved.access_token;
+    if (!saved.refresh_token || !saved.clientId) return null;
+    try {
+      const t = await form("/auth/token", { grant_type: "refresh_token", refresh_token: saved.refresh_token, client_id: saved.clientId });
+      return t.access_token;
+    } catch (e) { return null; }
+  }
+
+  function signIn() {
+    const u = new URL("/auth/authorize", location.origin);
+    u.searchParams.set("response_type", "code");
+    u.searchParams.set("client_id", clientId);
+    u.searchParams.set("redirect_uri", location.origin + PATH);
+    u.searchParams.set("state", pairCode);
+    location.replace(u.toString());
+  }
+
+  async function api(method, body) {
+    const url = method === "GET" ? `${PATH}/approve?code=${encodeURIComponent(pairCode)}` : `${PATH}/approve`;
+    const r = await fetch(url, {
+      method,
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  }
+
+  // The short sign-in made only for this page goes away again: the TV gets its own token.
+  async function letGo() {
+    if (!ownRefresh) return;
+    try { await fetch("/auth/revoke", { method: "POST", body: new URLSearchParams({ token: ownRefresh }) }); } catch (e) {}
+    ownRefresh = null;
+  }
+
+  function ended(status) {
+    if (status === 429) show("Wait a few minutes", "Too many wrong codes were tried from this phone.", false);
+    else show("This code ended", "The TV shows a new code. Scan that one.", false);
+  }
+
+  async function run() {
+    if (!pairCode) { show("No code", "Scan the code on the TV again.", false); return; }
+    if (back) {
+      try {
+        const t = await form("/auth/token", { grant_type: "authorization_code", code: q.get("code") || "", client_id: clientId });
+        token = t.access_token;
+        ownRefresh = t.refresh_token;
+      } catch (e) {
+        show("Sign-in did not work", "Scan the code on the TV again.", false);
+        return;
+      }
+      history.replaceState(null, "", `${PATH}?code=${pairCode}`);
+    } else {
+      token = await signedIn();
+      if (!token) { signIn(); return; }
+    }
+    const check = await api("GET");
+    if (check.status === 401) { if (!back) signIn(); else show("Sign-in did not work", "Scan the code on the TV again.", false); return; }
+    if (check.status !== 200) { ended(check.status); await letGo(); return; }
+    show(`Show your home on ${check.data.name}?`, "This TV can then see and switch your lights, cameras and music, like you. You can remove it any time in your Home Assistant profile, under Long-lived access tokens.", true);
+    $("code").textContent = pairCode.slice(0, 4) + " " + pairCode.slice(4);
+    $("code").hidden = false;
+  }
+
+  $("yes").onclick = async () => {
+    $("yes").disabled = true;
+    const r = await api("POST", { code: pairCode });
+    $("code").hidden = true;
+    if (r.status === 200) show("Done", `${r.data.name} shows your home in a moment. You can close this page.`, false);
+    else ended(r.status);
+    await letGo();
+  };
+  $("no").onclick = async () => {
+    $("code").hidden = true;
+    show("Not paired", "Nothing changed. You can close this page.", false);
+    await letGo();
+  };
+  run();
+})();
+</script>
+</body>
+</html>

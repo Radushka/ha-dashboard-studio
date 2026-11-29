@@ -29,10 +29,13 @@ from .door_talk import async_setup as async_setup_door_talk
 from .notices import async_setup as async_setup_notices
 from .nudges import async_setup as async_setup_nudges
 from .replay import async_setup as async_setup_replay
+from .door_tv import async_setup as async_setup_door_tv
+from .studio_tv import async_setup as async_setup_studio_tv
 from .habits import async_setup as async_setup_habits
 from .safety import async_setup as async_setup_safety
 from .phones import async_setup as async_setup_phones
 from .guest_link import async_setup as async_setup_guest_link
+from .tvpair import async_setup as async_setup_tvpair
 from .reminders import async_setup as async_setup_reminders
 from .timed import async_setup as async_setup_timed
 from .assistant import async_register as async_register_assistant
@@ -54,6 +57,7 @@ from .send import async_setup as async_setup_send
 from .hello import async_register as async_register_hello
 from .throw import async_register as async_register_throw
 from .follow import async_setup as async_setup_follow
+from .media_move import async_setup as async_setup_media_move
 from .spotify import async_setup as async_setup_spotify
 from .rooms import async_setup as async_setup_rooms
 from .spots import SpotStore
@@ -114,6 +118,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_phones(hass)
     # Guest phone link (free): the guest's phone as a small, safe remote while guest mode is on.
     await async_setup_guest_link(hass)
+    # Studio TV pairs with a QR code instead of a typed token.
+    async_setup_tvpair(hass)
     await async_setup_intercom(hass)
     # Hand gestures (Pro): a camera next to a TV, the hand tracker on the Mac, the dashboard of that place answers.
     await async_setup_gestures(hass)
@@ -130,6 +136,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_door_talk(hass)
     # Home replay (Pro): a picture of each ring and parcel of the day, for the wall's short film of the day.
     await async_setup_replay(hass)
+    # Doorbell opens Studio TV (an option of the TV card): a ring shows the door camera on an Apple TV that is on.
+    await async_setup_door_tv(hass)
+    # Studio TV (the Apple TV app): each Apple TV says hello, and the Studio picks its screen.
+    await async_setup_studio_tv(hass)
     # Energy without a meter (free): each device's use guessed from its on and off times, and one tip a week.
     await async_setup_energy(hass)
     # Drive time (free): how long the drive to the next calendar place, or to work, takes now with traffic (Waze).
@@ -147,6 +157,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async_at_started(hass, start_doorstep)
     # Throw it to the TV (Pro): a card flicked up on a tablet opens on a TV.
     async_register_throw(hass)
+    # Move to… (the now-playing player's button) and the picture of a YouTube video for the media cards.
+    async_setup_media_move(hass)
     # Room to room (Pro): what you watch or hear comes with you to the next room.
     async_setup_follow(hass)
     async_setup_spotify(hass)

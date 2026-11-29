@@ -10,7 +10,7 @@ It reads the TV every 10 seconds; a TV remote tile that is open reads it faster 
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, TVS
 from .tvremote import FireTvLink, _link, _refresh_soon
@@ -124,6 +125,9 @@ class FireTvPlayer(MediaPlayerEntity):
 
     @callback
     def _heard(self, now: dict[str, Any]) -> None:
+        # The length found on YouTube stays while the same video plays (a tile's reading does not search).
+        if now.get("title") and now.get("title") == self._now.get("title") and not now.get("duration") and not now.get("live"):
+            now = {**now, **{k: self._now[k] for k in ("duration", "live") if k in self._now}}
         if now != self._now:
             self._now = now
             self.async_write_ha_state()
@@ -135,6 +139,21 @@ class FireTvPlayer(MediaPlayerEntity):
             return
         self._now = await link.read_now()
         link.share(self._now)
+        await self._length_from_youtube()
+
+    async def _length_from_youtube(self) -> None:
+        """YouTube on a Fire TV tells no length: the same search that finds the video's picture gives it (or tells
+        a live stream). One search per title, kept."""
+        now = self._now
+        if now.get("duration") or now.get("live") or "youtube" not in (now.get("app") or "") or not now.get("title"):
+            return
+        from .media_move import video_info  # noqa: PLC0415
+
+        info = await video_info(self.hass, now["title"], now.get("sub") or None)
+        if info and info.get("duration"):
+            now["duration"] = float(info["duration"])
+        elif info and info.get("live"):
+            now["live"] = True
 
     @property
     def available(self) -> bool:
@@ -168,9 +187,22 @@ class FireTvPlayer(MediaPlayerEntity):
         return self._now.get("sub") or None
 
     @property
+    def media_position(self) -> float | None:
+        return self._now.get("position")
+
+    @property
+    def media_position_updated_at(self) -> datetime | None:
+        at = self._now.get("position_at")
+        return dt_util.utc_from_timestamp(at) if at is not None else None
+
+    @property
+    def media_duration(self) -> float | None:
+        return self._now.get("duration")
+
+    @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        # The dashboard's TV remote finds this TV's own link by it.
-        return {"firetv_host": self._host}
+        # The dashboard's TV remote finds this TV's own link by it. media_live: a live stream (no length).
+        return {"firetv_host": self._host, **({"media_live": True} if self._now.get("live") else {})}
 
     async def _key(self, key: str) -> None:
         link = self._link

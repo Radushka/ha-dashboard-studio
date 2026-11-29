@@ -583,18 +583,23 @@ class Follow:
         self.reports.pop((r.connection, r.screen), None)
         if item.get("kind") == "camera":
             await asyncio.sleep(0.6)
+        return await self.deliver(screen, command, wake=how == "voice", came=from_name, to_name=to_name)
+
+    async def deliver(self, screen: str, command: dict[str, Any], wake: bool, came: str, to_name: str) -> dict[str, Any]:
+        """A video or a camera goes on on this screen (its tablet's or TV's page). wake: asked for by the person
+        (voice, or Move to… on a player), so a Fire TV on that screen is woken and the video waits for its page."""
         from .send import SEND, Sender
 
         sender: Sender = self.hass.data[SEND]
         walls = self._walls(screen)
         hosts = [h for h, tv in (getattr(self.hass.data.get(TVS), "tvs", {}) or {}).items() if tv.get("screen") == screen]
-        if how == "voice" and command["action"] == "video":
+        if wake and command["action"] == "video":
             for host in hosts:
                 self.hass.async_create_background_task(sender._wake_tv(host), f"hadash wake {host}")
         if walls:
             await sender._deliver_command(self.hass.data[VOICE], walls, command)
-            return {"ok": True, "say": text(self.hass, "here", where=from_name)}
-        if hosts and how == "voice":
+            return {"ok": True, "say": text(self.hass, "here", where=came)}
+        if hosts and wake:
             sender.pending[screen] = (command, time.monotonic())
             return {"ok": True, "say": text(self.hass, "waking", where=to_name)}
         return {"ok": False, "say": text(self.hass, "gone")}
@@ -615,17 +620,26 @@ class Follow:
         target = self.speaker_for(area, playing)
         if not target:
             return {"ok": False, "say": text(self.hass, "no_speaker")}
-        members = list(playing.attributes.get("group_members") or [playing.entity_id])
-        leader = members[0] if members else playing.entity_id
         self.moved_at[self._key(c)] = time.monotonic()
-        await self.hass.services.async_call("media_player", "join", {"entity_id": leader, "group_members": [target]}, blocking=True)
         # The old room lets go when nobody is there any more, and the music can go on without it.
         left = self.quiet(c.from_area, time.monotonic()) is True
-        if left and (c.speaker != leader or self._platform(c.speaker) in LEADER_MAY_LEAVE):
-            await asyncio.sleep(1.5)
-            await self.hass.services.async_call("media_player", "unjoin", {"entity_id": c.speaker}, blocking=True)
+        if await join_then_leave(self.hass, playing, target, leave=left):
             return {"ok": True, "say": text(self.hass, "music")}
         return {"ok": True, "say": text(self.hass, "music_too")}
+
+
+async def join_then_leave(hass: HomeAssistant, playing: Any, target: str, leave: bool) -> bool:
+    """The target speaker joins the music; then, when asked, the playing one leaves (when it may: a group leader
+    other than Sonos would stop the music for all). True when it left. Used by Room to room and Move to…."""
+    members = list(playing.attributes.get("group_members") or [playing.entity_id])
+    leader = members[0] if members else playing.entity_id
+    await hass.services.async_call("media_player", "join", {"entity_id": leader, "group_members": [target]}, blocking=True)
+    entry = er.async_get(hass).async_get(playing.entity_id)
+    if leave and (playing.entity_id != leader or (entry.platform if entry else "") in LEADER_MAY_LEAVE):
+        await asyncio.sleep(1.5)
+        await hass.services.async_call("media_player", "unjoin", {"entity_id": playing.entity_id}, blocking=True)
+        return True
+    return False
 
 
 def _follow(hass: HomeAssistant) -> Follow:

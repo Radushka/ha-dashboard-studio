@@ -202,9 +202,14 @@ async def move_to(hass: HomeAssistant, sp: State, area: str) -> bool:
     source = sources_by_area(hass, sp).get(area)
     if not source:
         return False
+    await play_on(hass, sp, source)
+    return True
+
+
+async def play_on(hass: HomeAssistant, sp: State, source: str) -> None:
+    """Spotify Connect: the music goes on on this speaker (Room to room by room, Move to… by speaker)."""
     if sp.attributes.get("source") != source:
         await hass.services.async_call("media_player", "select_source", {"entity_id": sp.entity_id, "source": source}, blocking=True)
-    return True
 
 
 # ---- The record shelf and playing from it, also when nothing plays ----

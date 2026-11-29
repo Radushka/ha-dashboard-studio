@@ -61,7 +61,7 @@ def parse_sessions(dump: str) -> dict[str, Any] | None:
     for line in dump.splitlines():
         line = line.strip()
         if line.startswith("package="):
-            sessions.append({"app": line[len("package="):].strip(), "active": False, "code": None, "title": "", "sub": ""})
+            sessions.append({"app": line[len("package="):].strip(), "active": False, "code": None, "title": "", "sub": "", "position": None, "updated": None, "speed": 1.0, "duration": None})
         elif not sessions:
             continue
         elif line.startswith("active="):
@@ -69,7 +69,22 @@ def parse_sessions(dump: str) -> dict[str, Any] | None:
         elif line.startswith("state=PlaybackState"):
             code = re.search(r"\{state=(\d+)", line)
             sessions[-1]["code"] = int(code.group(1)) if code else None
+            # Where it was (ms) at "updated" (the TV's uptime, ms), and how fast it goes: Android writes this only
+            # when playing starts, pauses or jumps, so the live second is position + (uptime now - updated) * speed.
+            if (pos := re.search(r"\bposition=(-?\d+)", line)) and (upd := re.search(r"\bupdated=(\d+)", line)):
+                sessions[-1]["position"], sessions[-1]["updated"] = int(pos.group(1)), int(upd.group(1))
+            if speed := re.search(r"\bspeed=([\d.]+)", line):
+                sessions[-1]["speed"] = float(speed.group(1))
+        elif "android.media.metadata.DURATION" in line and not line.startswith("metadata:"):
+            # The other form: the metadata's keys on lines of their own.
+            if d := re.search(r"DURATION\D*?(-?\d+)", line):
+                sessions[-1]["duration"] = int(d.group(1))
         elif line.startswith("metadata:") and "description=" in line:
+            # The length, when the app tells it: as android.media.metadata.DURATION=315000 on this line (ms);
+            # -1 or 0 is a live stream.
+            if d := re.search(r"android\.media\.metadata\.DURATION\D*?(-?\d+)", line):
+                sessions[-1]["duration"] = int(d.group(1))
+                line = line[: d.start()].rstrip(", ")
             parts = [p.strip() for p in line.split("description=", 1)[1].split(",")]
             words = [p for p in parts if p and p != "null"]
             # The title can hold commas itself; the last word is the channel or artist when there are several.
@@ -81,11 +96,41 @@ def parse_sessions(dump: str) -> dict[str, Any] | None:
     for s in sessions:
         if not s["active"] or s["code"] not in (PLAYING, PAUSED, BUFFERING):
             continue
-        found = {"app": s["app"], "playing": s["code"] != PAUSED, "title": s["title"], "sub": s["sub"]}
+        found = {"app": s["app"], "playing": s["code"] != PAUSED, "title": s["title"], "sub": s["sub"],
+                 "position": s["position"], "updated": s["updated"], "speed": s["speed"], "duration": s["duration"]}
         if found["playing"]:
             return found
         best = best or found
     return best
+
+
+def parse_uptime(dump: str) -> float | None:
+    """The TV's uptime in seconds, from "cat /proc/uptime" ("84512.34 160033.12")."""
+    for line in reversed(dump.splitlines()):
+        if m := re.fullmatch(r"\s*(\d+\.\d+)\s+\d+\.\d+\s*", line):
+            return float(m.group(1))
+    return None
+
+
+def where(session: dict[str, Any], uptime: float | None, now: float | None = None) -> dict[str, Any]:
+    """Where the video is, the way Home Assistant players tell it: position (s) at position_at (a Unix time, whole
+    seconds, so the same reading stays the same and Home Assistant writes nothing new) and duration (s) when the
+    app gives it."""
+    out: dict[str, Any] = {}
+    duration = session.get("duration")
+    if duration is not None:
+        if duration > 0:
+            out["duration"] = duration / 1000
+        else:
+            out["live"] = True
+    position, updated = session.get("position"), session.get("updated")
+    if position is None or updated is None or position < 0 or uptime is None:
+        return out
+    now = time.time() if now is None else now
+    # The moment of the reading, on the wall clock: Android counts it in the TV's uptime.
+    out["position"] = position / 1000
+    out["position_at"] = round(now - max(0.0, uptime - updated / 1000))
+    return out
 
 
 class FireTvLink:
@@ -146,7 +191,7 @@ class FireTvLink:
     async def read_now(self) -> dict[str, Any]:
         """What is on: the app in front, and the session that plays (with its title), or the TV asleep."""
         try:
-            out = await self.shell("dumpsys power | grep -m1 mWakefulness=; dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; dumpsys media_session", 6.0)
+            out = await self.shell("dumpsys power | grep -m1 mWakefulness=; dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; dumpsys media_session; cat /proc/uptime", 6.0)
         except Exception:  # noqa: BLE001
             return {"reachable": False}
         awake = "mWakefulness=Awake" in out
@@ -157,6 +202,7 @@ class FireTvLink:
         # another app (music from Spotify while the home screen shows).
         if session and awake and (not front or session["app"] == front or session["playing"]):
             now.update(app=session["app"], playing=session["playing"], paused=not session["playing"], title=session["title"], sub=session["sub"])
+            now.update(where(session, parse_uptime(out)))
         return now
 
     def listen(self, send: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
