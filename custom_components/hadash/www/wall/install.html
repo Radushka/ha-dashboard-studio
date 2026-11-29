@@ -33,6 +33,8 @@
   li { margin: 6px 0; text-wrap: pretty; }
   .other { margin: 22px 0 0; font-size: 15px; }
   .other a { color: var(--ink); }
+  a.second { margin-top: 12px; background: rgba(255, 255, 255, 0.14); color: var(--ink); }
+  [hidden] { display: none !important; }
   .ver { margin-top: 18px; font-size: 14px; color: rgba(255, 255, 255, 0.4); }
 </style>
 </head>
@@ -42,26 +44,48 @@
   <h1 data-t="title">Dashboard Studio Wall</h1>
   <p data-t="lead">The free app for wall tablets. It keeps your dashboard on screen, wakes when you walk up, and updates itself from Home Assistant.</p>
   <a class="go" id="get" href="wall.apk" download><span data-t="get">Download the app</span></a>
-  <ol>
+  <a class="go second" id="connect" hidden><span data-t="connect">Connect this iPad</span></a>
+  <ol id="android">
     <li data-t="s1">Open this page on the Android or Fire tablet.</li>
     <li data-t="s2">Tap Download, then open the file.</li>
     <li data-t="s3">If Android asks, allow installs from this browser, then tap Install.</li>
     <li data-t="s4">Open the app. It finds your Home Assistant by itself.</li>
   </ol>
-  <p class="other"><span data-t="other">On an iPad, a phone or a computer, no app is needed.</span> <a href="../index.html" data-t="open">Open the dashboard</a></p>
+  <ol id="ipad" hidden>
+    <li data-t="i1">Tap Get Studio Wall. Install Apple's TestFlight app, then Studio Wall. Both are free.</li>
+    <li data-t="i2">Come back to this page and tap Connect this iPad.</li>
+    <li data-t="i3">Studio Wall opens with your Home Assistant. Sign in once, and pick the room.</li>
+  </ol>
+  <p class="other" id="otherLine"><span data-t="other">On a phone or a computer, no app is needed.</span> <a href="../index.html" data-t="open">Open the dashboard</a></p>
   <div class="ver" id="ver"></div>
 </main>
 <script>
   var words = {
-    fr: { lead: "L'app gratuite pour les tablettes murales. Elle garde votre tableau de bord à l'écran, se réveille quand vous approchez et se met à jour depuis Home Assistant.", get: "Télécharger l'app", s1: "Ouvrez cette page sur la tablette Android ou Fire.", s2: "Touchez Télécharger, puis ouvrez le fichier.", s3: "Si Android le demande, autorisez les installations depuis ce navigateur, puis touchez Installer.", s4: "Ouvrez l'app. Elle trouve votre Home Assistant toute seule.", v: "Version", other: "Sur un iPad, un téléphone ou un ordinateur, aucune app n'est nécessaire.", open: "Ouvrir le tableau de bord" },
-    de: { lead: "Die kostenlose App für Wandtablets. Sie hält Ihr Dashboard auf dem Bildschirm, wacht auf, wenn Sie näher kommen, und aktualisiert sich über Home Assistant.", get: "App herunterladen", s1: "Öffnen Sie diese Seite auf dem Android- oder Fire-Tablet.", s2: "Tippen Sie auf Herunterladen und öffnen Sie dann die Datei.", s3: "Wenn Android fragt, erlauben Sie Installationen aus diesem Browser und tippen Sie auf Installieren.", s4: "Öffnen Sie die App. Sie findet Ihr Home Assistant von selbst.", v: "Version", other: "Auf einem iPad, einem Telefon oder einem Computer ist keine App nötig.", open: "Dashboard öffnen" },
-    es: { lead: "La app gratuita para tabletas de pared. Mantiene su panel en pantalla, se despierta cuando usted se acerca y se actualiza desde Home Assistant.", get: "Descargar la app", s1: "Abra esta página en la tableta Android o Fire.", s2: "Toque Descargar y luego abra el archivo.", s3: "Si Android lo pide, permita instalar desde este navegador y toque Instalar.", s4: "Abra la app. Encuentra su Home Assistant por sí sola.", v: "Versión", other: "En un iPad, un teléfono o una computadora no hace falta ninguna app.", open: "Abrir el panel" }
+    fr: { lead: "L'app gratuite pour les tablettes murales. Elle garde votre tableau de bord à l'écran, se réveille quand vous approchez et se met à jour depuis Home Assistant.", get: "Télécharger l'app", s1: "Ouvrez cette page sur la tablette Android ou Fire.", s2: "Touchez Télécharger, puis ouvrez le fichier.", s3: "Si Android le demande, autorisez les installations depuis ce navigateur, puis touchez Installer.", s4: "Ouvrez l'app. Elle trouve votre Home Assistant toute seule.", v: "Version", other: "Sur un téléphone ou un ordinateur, aucune app n'est nécessaire.", open: "Ouvrir le tableau de bord", connect: "Connecter cet iPad", iget: "Obtenir Studio Wall", ilead: "L'app gratuite pour les iPad muraux. Elle garde votre tableau de bord à l'écran, se réveille quand vous approchez et vous écoute.", i1: "Touchez Obtenir Studio Wall. Installez l'app TestFlight d'Apple, puis Studio Wall. Les deux sont gratuites.", i2: "Revenez sur cette page et touchez Connecter cet iPad.", i3: "Studio Wall s'ouvre avec votre Home Assistant. Connectez-vous une fois et choisissez la pièce." },
+    de: { lead: "Die kostenlose App für Wandtablets. Sie hält Ihr Dashboard auf dem Bildschirm, wacht auf, wenn Sie näher kommen, und aktualisiert sich über Home Assistant.", get: "App herunterladen", s1: "Öffnen Sie diese Seite auf dem Android- oder Fire-Tablet.", s2: "Tippen Sie auf Herunterladen und öffnen Sie dann die Datei.", s3: "Wenn Android fragt, erlauben Sie Installationen aus diesem Browser und tippen Sie auf Installieren.", s4: "Öffnen Sie die App. Sie findet Ihr Home Assistant von selbst.", v: "Version", other: "Auf einem Telefon oder einem Computer ist keine App nötig.", open: "Dashboard öffnen", connect: "Dieses iPad verbinden", iget: "Studio Wall holen", ilead: "Die kostenlose App für Wand-iPads. Sie hält Ihr Dashboard auf dem Bildschirm, wacht auf, wenn Sie näher kommen, und hört Ihnen zu.", i1: "Tippen Sie auf Studio Wall holen. Installieren Sie Apples App TestFlight, dann Studio Wall. Beide sind kostenlos.", i2: "Kommen Sie zu dieser Seite zurück und tippen Sie auf Dieses iPad verbinden.", i3: "Studio Wall öffnet sich mit Ihrem Home Assistant. Melden Sie sich einmal an und wählen Sie den Raum." },
+    es: { lead: "La app gratuita para tabletas de pared. Mantiene su panel en pantalla, se despierta cuando usted se acerca y se actualiza desde Home Assistant.", get: "Descargar la app", s1: "Abra esta página en la tableta Android o Fire.", s2: "Toque Descargar y luego abra el archivo.", s3: "Si Android lo pide, permita instalar desde este navegador y toque Instalar.", s4: "Abra la app. Encuentra su Home Assistant por sí sola.", v: "Versión", other: "En un teléfono o una computadora no hace falta ninguna app.", open: "Abrir el panel", connect: "Conectar este iPad", iget: "Obtener Studio Wall", ilead: "La app gratuita para iPad de pared. Mantiene su panel en pantalla, se despierta cuando usted se acerca y le escucha.", i1: "Toque Obtener Studio Wall. Instale la app TestFlight de Apple y luego Studio Wall. Las dos son gratuitas.", i2: "Vuelva a esta página y toque Conectar este iPad.", i3: "Studio Wall se abre con su Home Assistant. Inicie sesión una vez y elija la habitación." }
   };
   var lang = (navigator.language || "en").slice(0, 2);
   var w = words[lang] || {};
   if (words[lang]) document.documentElement.lang = lang;
   document.querySelectorAll("[data-t]").forEach(function (el) { var k = el.getAttribute("data-t"); if (w[k]) el.textContent = w[k]; });
-  fetch("wall.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+  // An iPad gets our iPad app (Studio Wall): from TestFlight for now, then a link that opens the app with this
+  // Home Assistant's address, so nothing needs to be typed. One code in the studio works for every tablet.
+  var ipad = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  if (ipad) {
+    var get = document.getElementById("get");
+    get.removeAttribute("download");
+    get.href = "https://testflight.apple.com/join/frdFkgXJ";
+    get.firstChild.textContent = w.iget || "Get Studio Wall";
+    document.querySelector("[data-t=lead]").textContent = w.ilead || "The free app for wall iPads. It keeps your dashboard on screen, wakes when you walk up, and listens for you.";
+    var c = document.getElementById("connect");
+    c.href = "studiowall://setup?url=" + encodeURIComponent(location.origin + "/hadash/index.html");
+    c.hidden = false;
+    document.getElementById("android").hidden = true;
+    document.getElementById("ipad").hidden = false;
+    document.getElementById("otherLine").hidden = true;
+  }
+  if (!ipad) fetch("wall.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
     document.getElementById("get").href = j.apk;
     document.getElementById("ver").textContent = (w.v || "Version") + " " + j.version;
   }).catch(function () {});

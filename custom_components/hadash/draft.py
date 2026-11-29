@@ -22,6 +22,9 @@ from .const import DRAFT_STORAGE_KEY, STORAGE_VERSION
 
 BY_STUDIO = "studio"
 BY_ASSISTANT = "assistant"
+# An open studio takes an assistant's change and saves it back a moment later. A save that soon after keeps the
+# draft "wall": nothing but the assistant's changes, so a wall tablet may publish it (wall_publish.py).
+ECHO_SECONDS = 15
 
 
 class DraftStore:
@@ -47,6 +50,10 @@ class DraftStore:
 
     def public(self) -> dict[str, Any]:
         return {k: self.data.get(k) for k in ("project", "base", "change", "by", "note", "spot", "updated")}
+
+    def wall_ready(self, revision: int) -> bool:
+        """The draft holds only an assistant's changes on top of the live version, so a wall may publish it."""
+        return bool(self.data.get("wall")) and self.project_for(revision) is not None
 
     def add_screen(self, screen: dict[str, Any], before: int) -> None:
         """A screen added from a tablet (Magic setup) also goes into a draft made on the version before it.
@@ -96,6 +103,8 @@ class DraftStore:
         """The studio's own change. Refused when the assistant changed the draft after the studio last looked."""
         if self.data.get("by") == BY_ASSISTANT and seen < self.change and self.data.get("base") == base:
             return False
+        # The studio saving back the assistant's change it just took: still nothing but the assistant's work.
+        echo = bool(self.data.get("wall")) and self.data.get("base") == base and seen >= self.change and self._recent()
         self.data = {
             "project": project,
             "base": base,
@@ -103,12 +112,17 @@ class DraftStore:
             "by": BY_STUDIO,
             "note": None,
             "updated": dt_util.utcnow().isoformat(),
+            "wall": echo,
+            "wall_at": self.data.get("wall_at") if echo else None,
         }
         self._store.async_delay_save(lambda: self.data, 2)
         return True
 
     def save_from_assistant(self, project: dict[str, Any], base: int, note: str, spot: str | None = None) -> dict[str, Any]:
         """A change by the assistant. Every open studio gets it at once. spot names a setting the studio shows."""
+        # Made on the live version, or on a draft that holds only the assistant's changes: a wall may publish it.
+        clean = not (self.data.get("project") and self.data.get("base") == base)
+        wall = clean or bool(self.data.get("wall") and self.data.get("base") == base)
         self.data = {
             "project": project,
             "base": base,
@@ -117,11 +131,17 @@ class DraftStore:
             "note": note,
             "spot": spot,
             "updated": dt_util.utcnow().isoformat(),
+            "wall": wall,
+            "wall_at": dt_util.utcnow().isoformat(),
         }
         self._store.async_delay_save(lambda: self.data, 1)
         for listener in list(self._listeners):
             listener(self.public())
         return self.data
+
+    def _recent(self) -> bool:
+        at = dt_util.parse_datetime(self.data.get("wall_at") or "")
+        return at is not None and (dt_util.utcnow() - at).total_seconds() <= ECHO_SECONDS
 
     def clear(self) -> None:
         """After a publish the draft is the live layout, so there is nothing left to keep."""

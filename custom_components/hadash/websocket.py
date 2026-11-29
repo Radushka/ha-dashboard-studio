@@ -30,6 +30,7 @@ from .spots import ws_photo_spot
 from .autoupdate import ws_auto
 from .updates import ws_install, ws_restart, ws_update
 from .voicecheck import ws_voice_check, ws_voice_check_apply, ws_voice_check_undo
+from .wall_publish import ws_wall_pending, ws_wall_publish, ws_wall_undo
 
 # A layout is a few hundred kilobytes at most, even with many screens. This stops a mistake from filling the disk.
 MAX_LAYOUT = 2_000_000
@@ -47,6 +48,9 @@ def async_register_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_magic_add_screen)
     websocket_api.async_register_command(hass, ws_view_save)
     websocket_api.async_register_command(hass, ws_screen_arrange)
+    websocket_api.async_register_command(hass, ws_wall_pending)
+    websocket_api.async_register_command(hass, ws_wall_publish)
+    websocket_api.async_register_command(hass, ws_wall_undo)
     websocket_api.async_register_command(hass, ws_history)
     websocket_api.async_register_command(hass, ws_version)
     websocket_api.async_register_command(hass, ws_pro)

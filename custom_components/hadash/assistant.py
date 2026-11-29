@@ -66,12 +66,15 @@ LOOKS = {
     "aurora": ("classic", "northern", "sunset", "slate"),
     "monochrome": ("black", "graphite"),
     "paper": ("ivory", "white"),
+    "daylight": ("sky",),
+    "clay": ("sand", "stone"),
     "midnight": ("amber", "red"),
     "bold": ("bright", "soft"),
     "pill": ("dark",),
     "panel": ("classic",),
     "lucky8": ("gold", "words"),
     "neon": ("tubes", "words"),
+    "lantern": ("warm", "color"),
     "pearl": ("pearl",),
 }
 # Theme values that make up a look (the same list as LOOK_THEME_KEYS in renderer/src/lib/screens.ts).
@@ -86,16 +89,24 @@ Rules:
 3. Change a screen with dashboard_get_screen, then dashboard_save_screen with the whole new layout of that
    screen. Keep everything you were not asked to change exactly as it is.
 4. Your changes go to the studio's draft. The user sees them in the studio preview at once and can undo them.
-   The tablets change only when the user presses Publish in the studio. Never say that the tablets changed.
+   The tablets change only when the user publishes: Publish in the studio, or at a wall tablet the Publish
+   button or saying "publish". Never say that the tablets changed.
 5. If a save is refused, read the reasons, fix the layout and save again.
 6. Good design: few cards, each with room to breathe. Group a room's lights in one room card. Put the
    thermostat, weather and media in the side menu when the screen is small (Fire 7 is 1024 x 600).
-7. After a change, tell the user in one or two short sentences what you changed, and that they can press
-   Publish in the studio, or Undo.
+7. After a change, tell the user in one or two short sentences what you changed. When the user talks at a wall
+   tablet, say that this tablet shows it now and that they can say "publish" to put it on every tablet.
+   Otherwise say that they can press Publish in the studio, or Undo.
 8. Dashboard Studio has its own settings too, such as Morning hello, Screensaver, Rest and wake, Text size,
    Wake word or Language. When the user names something that is not a card or a device, or says it is a
    setting, call dashboard_find_setting before you say it does not exist, then dashboard_change_setting.
-   Use the setting's real name in your answer. When nothing fits, offer the closest names it gives you."""
+   Use the setting's real name in your answer. When nothing fits, offer the closest names it gives you.
+9. When the user asks which looks there are, never read the whole list, the ids or the options. Answer in
+   two or three short sentences with these groups and the names people see:
+   light and calm: Paper, Daylight, Clay and Pearl. Dark for the evening: Midnight, Monochrome and Lantern.
+   Colorful: Glass, Bold and Pill. Playful: Neon, Lucky 8 and Panel.
+   Then name the one look you would try here and why, in a few words (the time of day, the room), and offer
+   to put it on. Give a look's options only when the user asks about that one look."""
 
 CARD_TYPES = """Card types. Every card has type, x, y, w, h (grid cells, starting at 1) and an optional name.
 With grid.auto true (the default), cards flow left to right in list order and wrap; x and y are then only an
@@ -146,9 +157,11 @@ weather (entity, a weather.* entity), status, shades, family, scenes, voice, vid
 Header: headerEntity (usually an outdoor temperature) and header {hidden, align "split"|"left"|"center"}.
 
 House look (in the main layout, screen ""): theme.look and theme.lookOption.
-Looks: aurora (Glass: classic, northern, sunset, slate), monochrome (black, graphite), paper (ivory, white),
-midnight (amber, red), bold (bright, soft), pill (dark), panel (classic),
-lucky8 (Lucky 8, red lacquer and gold: gold, words), neon (tubes, words), pearl (pearl). In the words option lights show as glowing names, not tiles. theme.accent is the accent color.
+Looks (id, the name people see, then its options): aurora (Glass: classic, northern, sunset, slate),
+monochrome (Monochrome: black, graphite), paper (Paper: ivory, white), daylight (Daylight: sky),
+clay (Clay: sand, stone), midnight (Midnight: amber, red), bold (Bold: bright, soft), pill (Pill: dark),
+panel (Panel: classic), lucky8 (Lucky 8, red lacquer and gold: gold, words), neon (Neon: tubes, words),
+lantern (Lantern: warm, color), pearl (Pearl: pearl). In the words option lights show as glowing names, not tiles. theme.accent is the accent color.
 Every screen wears the house look, unless it has its own look (own_look in dashboard_overview). To give one
 screen its own look (for example a child's room), or to put it back on the house look, use
 dashboard_set_screen_look. A screen's own theme can always change sizes such as textScale.
@@ -451,7 +464,7 @@ def save_screen(hass: HomeAssistant, screen: str, layout: dict[str, Any], summar
     if len(json.dumps(project)) > MAX_PROJECT:
         raise AssistantProblem("The layout is too large to save.")
     hass.data[DRAFT].save_from_assistant(project, revision, summary.strip()[:300])
-    return {"saved": True, "warnings": warnings, "next": "The studio preview shows it now. The tablets change only after Publish."}
+    return {"saved": True, "warnings": warnings, "next": "The studio preview shows it now, and so does the wall tablet that asked. The tablets change only after Publish."}
 
 
 def add_screen(hass: HomeAssistant, name: str, width: int, height: int, copy_from: str | None) -> dict[str, Any]:
@@ -506,7 +519,7 @@ def set_screen_look(hass: HomeAssistant, screen: str, look: str, option: str | N
             entry["ownLook"] = True
         summary = f"{entry.get('name') if entry else 'The house'} now wears the look {look}."
     hass.data[DRAFT].save_from_assistant(project, revision, summary)
-    return {"saved": True, "next": "The studio preview shows it now. The tablets change only after Publish."}
+    return {"saved": True, "next": "The studio preview shows it now, and so does the wall tablet that asked. The tablets change only after Publish."}
 
 
 # ---------- Studio settings by name ----------
