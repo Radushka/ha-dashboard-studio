@@ -108,7 +108,57 @@ def _device_entities(hass: HomeAssistant, entity_id: str) -> list[str]:
 
 
 def has_battery(hass: HomeAssistant, entity_id: str) -> bool:
-    return any(e.startswith("sensor.") and "battery" in e for e in _device_entities(hass, entity_id))
+    """A camera on a battery. The battery sensor counts even when it is turned off in Home Assistant: the Eufy
+    integration turns most sensors off by default (the doorbell's battery sensor was off, so the doorbell was
+    taken for a wired camera and woken for pictures until its battery was nearly empty)."""
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is None or entry.device_id is None:
+        return False
+    reg = er.async_get(hass)
+    return any(
+        e.domain == "sensor" and ("battery" in e.entity_id or str(e.unique_id).endswith("_battery"))
+        for e in er.async_entries_for_device(reg, entry.device_id, include_disabled_entities=True)
+    )
+
+
+# A battery camera may still wake for a fresh picture while its battery is at least this full (a camera on a solar
+# panel at 100 % loses nothing). Below it, only a tap wakes it.
+PICTURE_BATTERY_MIN = 60
+
+
+def battery_level(hass: HomeAssistant, entity_id: str) -> float | None:
+    """The battery level of a Eufy device, in percent, or None when it is not known.
+    The battery sensor is usually turned off by the Eufy integration, so its "debug" sensor is read too: that one
+    is on by default and carries every property the Eufy add-on knows, the battery level among them."""
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is None or entry.device_id is None:
+        return None
+    reg = er.async_get(hass)
+    for e in er.async_entries_for_device(reg, entry.device_id, include_disabled_entities=True):
+        state = hass.states.get(e.entity_id)
+        if state is None:
+            continue
+        uid = str(e.unique_id)
+        if e.domain == "sensor" and uid.endswith("_device_battery"):
+            try:
+                return float(state.state)
+            except ValueError:
+                continue
+        if e.domain == "binary_sensor" and uid.startswith("eufy_security_device_") and uid.endswith("_debug"):
+            attrs = state.attributes
+            props = attrs.get("properties") if isinstance(attrs.get("properties"), dict) else attrs
+            level = props.get("battery")
+            if isinstance(level, (int, float)) and not isinstance(level, bool):
+                return float(level)
+    return None
+
+
+def picture_wake_allowed(hass: HomeAssistant, entity_id: str) -> bool:
+    """A wired camera always; a battery camera only while its battery is well filled."""
+    if not has_battery(hass, entity_id):
+        return True
+    level = battery_level(hass, entity_id)
+    return level is not None and level >= PICTURE_BATTERY_MIN
 
 
 def way_of(hass: HomeAssistant, entity_id: str) -> str:
@@ -568,4 +618,13 @@ def ws_eufy_live(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         connection.send_message(websocket_api.event_message(msg["id"], event))
 
     connection.send_result(msg["id"])
-    connection.subscriptions[msg["id"]] = lives(hass).get(msg["entity_id"]).join(send, msg["picture"])
+    live = lives(hass).get(msg["entity_id"])
+    if msg["picture"] and not picture_wake_allowed(hass, msg["entity_id"]):
+        # A battery camera that is not well filled never wakes only for a fresh picture: each wake costs battery,
+        # and a weak battery stops the camera sending its own pictures and alerts (a doorbell on weak doorbell
+        # wiring went from 48 % to 4 % in a day of picture wakes, 29 Nov 2026). It keeps Eufy's own event
+        # picture; a tap still opens live video.
+        send({**live.message(), "step": "resting", "why": "battery", "gave_up": True})
+        connection.subscriptions[msg["id"]] = lambda: None
+        return
+    connection.subscriptions[msg["id"]] = live.join(send, msg["picture"])

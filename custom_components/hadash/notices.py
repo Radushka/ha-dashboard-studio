@@ -195,6 +195,18 @@ class Notices:
         name = strip.sub(" ", self._name(entity_id)).strip() or self._name(entity_id)
         return name[:1].upper() + name[1:]
 
+    def _battery_shown(self, camera: str) -> bool:
+        """An enabled battery sensor of the same device is already in the list: no second line for it."""
+        reg = er.async_get(self.hass)
+        entry = reg.async_get(camera)
+        if entry is None or entry.device_id is None:
+            return False
+        for e in er.async_entries_for_device(reg, entry.device_id):
+            s = self.hass.states.get(e.entity_id)
+            if e.domain == "sensor" and s is not None and s.attributes.get("device_class") == "battery":
+                return True
+        return False
+
     def _thing(self, s: State) -> dict[str, str]:
         return {"id": s.entity_id, "name": self._name(s.entity_id)}
 
@@ -363,6 +375,18 @@ class Notices:
                     continue
                 if 0 <= level <= LOW_BATTERY:
                     low.append((level, {"id": s.entity_id, "name": self._device_name(s.entity_id, BATTERY_WORDS)}))
+            # Eufy cameras: their battery sensor is turned off by default, so the level comes from the Eufy debug
+            # sensor. A doorbell on weak doorbell wiring can run down without anyone seeing it (29 Nov 2026).
+            from .eufy_live import battery_level, eufy_cameras, has_battery
+
+            counted = {x[1]["id"] for x in low}
+            for camera in eufy_cameras(self.hass):
+                if camera in counted or self._resting("battery", camera) or not has_battery(self.hass, camera):
+                    continue
+                level = battery_level(self.hass, camera)
+                if level is not None and 0 <= level <= LOW_BATTERY and not self._battery_shown(camera):
+                    # "charge": a camera battery is charged, not replaced; the line says so.
+                    low.append((level, {"id": camera, "name": self._device_name(camera, BATTERY_WORDS), "charge": True, "level": round(level)}))
             for s in states.async_all("binary_sensor"):
                 if s.attributes.get("device_class") == "battery" and s.state == "on" and not SKIP_ID.search(s.entity_id) and not self._resting("battery", s.entity_id):
                     low.append((0, {"id": s.entity_id, "name": self._device_name(s.entity_id, BATTERY_WORDS)}))
@@ -455,7 +479,13 @@ class Notices:
             if kind == "battery":
                 # A battery level moves by itself: only a new battery (a jump up) is "acted".
                 try:
-                    acted = s is not None and float(s.state) > LOW_BATTERY + 20
+                    if x["id"].startswith("camera."):
+                        from .eufy_live import battery_level
+
+                        level = battery_level(self.hass, x["id"])
+                        acted = level is not None and level > LOW_BATTERY + 20
+                    else:
+                        acted = s is not None and float(s.state) > LOW_BATTERY + 20
                 except ValueError:
                     acted = False
             quick = acted and s is not None and _since(s) - shown < QUICK_S
