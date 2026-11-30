@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any
 from urllib.parse import urlencode
 
@@ -282,7 +283,28 @@ async def open_on_apple_tv(hass: HomeAssistant, atv: str, video_id: str, start: 
     await hass.services.async_call(
         "media_player", "play_media", {"entity_id": atv, "media_content_type": "app", "media_content_id": youtube_link(video_id, start)}, blocking=True
     )
+    if start > 0:
+        await seek_when_playing(hass, atv, start)
     return {"ok": True}
+
+
+async def seek_when_playing(hass: HomeAssistant, atv: str, start: int) -> None:
+    """The Apple TV's YouTube ignores a start time in the link (tried on Radu's Living Room Apple TV, 29 Nov 2026:
+    t=, start= and both, in youtube:// links, all opened where the YouTube account left off, or at 0:00 without an
+    account). So once the video plays, the Apple TV is asked to go to that second (media_seek, which it takes)."""
+    began = time.monotonic()
+    for _ in range(30):
+        await asyncio.sleep(0.5)
+        s = hass.states.get(atv)
+        if s is not None and s.state == "playing" and s.attributes.get("media_title"):
+            break
+    else:
+        return
+    if not int((s.attributes.get("supported_features") or 0)) & 2:  # MediaPlayerEntityFeature.SEEK
+        return
+    await hass.services.async_call(
+        "media_player", "media_seek", {"entity_id": atv, "seek_position": start + int(time.monotonic() - began)}, blocking=False
+    )
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/media/picture", vol.Required("title"): str, vol.Optional("channel"): str})

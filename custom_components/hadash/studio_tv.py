@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.storage import Store
 
+from .const import DOMAIN
 from .satellite import room_of
 
 KEY = "hadash_studio_tvs"
@@ -99,9 +100,24 @@ class StudioTvs:
         out = []
         for tv_id, tv in self.tvs.items():
             online = bool(self._links.get(tv_id)) or now - float(tv.get("seen", 0)) < ONLINE
-            out.append({"id": tv_id, "kind": tv.get("kind", "appletv"), "name": tv.get("name", ""), "model": tv.get("model", ""), "room": (a.name if (a := areas.async_get_area(tv.get("room") or "")) else ""),
+            room = a.name if (a := areas.async_get_area(tv.get("room") or "")) else ""
+            if not room and tv.get("screen"):
+                # tvOS tells apps only "Apple TV" as the device's name, so an Apple TV's room comes from the screen
+                # picked for it (the screen's room, else the screen's name).
+                room = self._screen_room(str(tv["screen"]))
+            out.append({"id": tv_id, "kind": tv.get("kind", "appletv"), "name": tv.get("name", ""), "model": tv.get("model", ""), "room": room,
                         "screen": tv.get("screen", ""), "on": online})
         return sorted(out, key=lambda x: x["name"].lower())
+
+    def _screen_room(self, screen: str) -> str:
+        from .follow import FOLLOW  # noqa: PLC0415
+
+        follow = self.hass.data.get(FOLLOW)
+        area = follow.area_of(screen) if follow else None
+        if area and (a := ar.async_get(self.hass).async_get_area(area)):
+            return a.name
+        layout = self.hass.data[DOMAIN].layout or {}
+        return next((str(x.get("name") or "") for x in layout.get("screens") or [] if isinstance(x, dict) and x.get("id") == screen), "")
 
     @callback
     def forget(self, tv_id: str) -> None:
