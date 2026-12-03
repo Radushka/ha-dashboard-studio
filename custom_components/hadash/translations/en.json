@@ -25,6 +25,38 @@
           "default": "Default",
           "relaxed": "Relaxed"
         }
+      },
+      "charging_plug": {
+        "name": "Charging plug",
+        "state": {
+          "none": "None"
+        }
+      }
+    },
+    "sensor": {
+      "battery": {
+        "name": "Battery"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "Charging"
+      }
+    },
+    "button": {
+      "reload": {
+        "name": "Reload page"
+      },
+      "wake": {
+        "name": "Wake screen"
+      }
+    },
+    "number": {
+      "charge_from": {
+        "name": "Charge from"
+      },
+      "charge_to": {
+        "name": "Charge up to"
       }
     }
   },

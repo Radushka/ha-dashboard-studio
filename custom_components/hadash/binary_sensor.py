@@ -1,5 +1,6 @@
 """Package present: one sensor for each camera that the studio's Doorstep watch looks at (see doorstep.py).
 Room presence: one sensor for each room with a wall screen (see rooms.py).
+Charging: one sensor for each wall tablet, on its device (see tablet_entity.py).
 
 binary_sensor.<camera>_package_watch is on while a package waits in the marked area. The tile's Package monitor
 reads it like a camera's own package sensor, and automations can use it too.
@@ -19,9 +20,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOORSTEP
+from .const import DOORSTEP, SATELLITES
 from .doorstep import DoorstepWatch, camera_name
 from .rooms import ROOMS, UNIQUE, Rooms
+from .satellite import Satellites
+from .tablet_entity import TabletEntity, each_tablet
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
@@ -35,6 +38,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             async_add_entities([PackagePresent(watch, c, camera_name(hass, c)) for c in fresh])
 
     watch.set_adder(add)
+
+    satellites: Satellites = hass.data[SATELLITES]
+    each_tablet(hass, entry, satellites, lambda t: [TabletCharging(satellites, t)], async_add_entities)
 
     rooms: Rooms | None = hass.data.get(ROOMS)
     if rooms is None:
@@ -128,3 +134,18 @@ class RoomPresence(BinarySensorEntity):
         if room is None:
             return {"people": 0, "can_see": False, "who": []}
         return {"people": room.people, "can_see": room.can_see, "who": room.who, "noticed_by": room.how or None}
+
+
+class TabletCharging(TabletEntity, BinarySensorEntity):
+    """On while the wall tablet charges (or is full on its charger)."""
+
+    key = "charging"
+    _attr_device_class = BinarySensorDeviceClass.BATTERY_CHARGING
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._tablet.charging is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        return self._tablet.charging

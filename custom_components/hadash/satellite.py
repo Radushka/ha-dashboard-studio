@@ -34,6 +34,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .battery_care import BatteryCare
 from .const import DOMAIN, PRO, SATELLITES, SATELLITES_STORAGE_KEY, VERSION
 
 if TYPE_CHECKING:
@@ -53,10 +54,19 @@ CONTEST_WINDOW = 0.5
 # After a winner, the same word from another tablet is the same wake-up (Home Assistant's own rule is 2 s).
 CONTEST_COOLDOWN = 2.0
 MANUFACTURER = "Lukaps"
+# Battery care's band, when the person did not choose one: the plug goes on at 30 % and off at 80 %.
+CARE_LOW = 30
+CARE_HIGH = 80
+# A new battery reading, or a tablet's plug or band changed: its entities show it.
+SIGNAL_POWER = f"{DOMAIN}_satellite_power_{{}}"
 
 
 def signal_seen(tablet: str) -> str:
     return SIGNAL_SEEN.format(tablet)
+
+
+def signal_power(tablet: str) -> str:
+    return SIGNAL_POWER.format(tablet)
 
 
 # How many heard wake words are kept, for all tablets together.
@@ -82,6 +92,15 @@ class Tablet:
         self.watching = ""
         # The websocket the tablet's page uses now, so the screen it shows can be found (see screen_of_device).
         self.connection = 0
+        # Its battery, as the wall app says it (0 to 100; None: not known), and whether it charges.
+        self.battery: int | None = None
+        self.charging: bool | None = None
+        # Battery care (see battery_care.py): the plug that charges it, and the band it keeps the battery in.
+        self.plug = ""
+        self.care_low = CARE_LOW
+        self.care_high = CARE_HIGH
+        # When the tablet went quiet (monotonic seconds); 0 while it is connected.
+        self.gone_at = 0.0
 
     @property
     def connected(self) -> bool:
@@ -118,23 +137,43 @@ class Satellites:
         # Tablets waiting to become satellites: told when the plan changes or Dashboard Studio has started.
         self._listeners: set[Callable[[], None]] = set()
         self._store: Store[dict[str, Any]] = Store(hass, 1, SATELLITES_STORAGE_KEY)
+        self.care = BatteryCare(self)
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         for tid, t in (data.get("tablets") or {}).items():
             tablet = self.tablets[tid] = Tablet(tid, t.get("name") or "", t.get("model") or "", bool(t.get("listen")))
             tablet.placed = bool(t.get("placed"))
+            tablet.plug = t.get("plug") or ""
+            tablet.care_low = int(t.get("care_low") or CARE_LOW)
+            tablet.care_high = int(t.get("care_high") or CARE_HIGH)
+            # Not connected yet: battery care counts the quiet time from now.
+            tablet.gone_at = time.monotonic()
 
     @callback
     def _save(self) -> None:
         self._store.async_delay_save(
-            lambda: {"tablets": {t.id: {"name": t.name, "model": t.model, "listen": t.listen, "placed": t.placed} for t in self.tablets.values()}},
+            lambda: {
+                "tablets": {
+                    t.id: {
+                        "name": t.name,
+                        "model": t.model,
+                        "listen": t.listen,
+                        "placed": t.placed,
+                        "plug": t.plug,
+                        "care_low": t.care_low,
+                        "care_high": t.care_high,
+                    }
+                    for t in self.tablets.values()
+                }
+            },
             1,
         )
 
     @callback
     def async_start(self) -> None:
         self.hass.data[PRO].async_listen(lambda *_: self.changed())
+        self.care.async_start()
 
     @callback
     def async_listen(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -194,6 +233,9 @@ class Satellites:
             tablet = self.tablets[tablet_id] = Tablet(tablet_id, name, model, listen)
             self._save()
             if self.entry is not None:
+                # The device first, with its name: the entities then get ids after it (sensor.kitchen_battery,
+                # not sensor.dashboard_studio_battery), and a second tablet does not end in "_2".
+                self.device_id(tablet)
                 async_dispatcher_send(self.hass, SIGNAL_NEW, tablet)
         elif (tablet.model, tablet.listen) != (model, listen):
             tablet.model, tablet.listen = model, listen
@@ -203,6 +245,7 @@ class Satellites:
             tablet.name = name
             self._save()
         tablet.send = send
+        tablet.gone_at = 0.0
         async_dispatcher_send(self.hass, signal_seen(tablet.id))
         return tablet
 
@@ -213,6 +256,7 @@ class Satellites:
             return
         tablet.watching = ""
         tablet.send = None
+        tablet.gone_at = time.monotonic()
         if tablet.satellite is not None:
             tablet.satellite.connection_lost()
         async_dispatcher_send(self.hass, signal_seen(tablet.id))
@@ -225,6 +269,42 @@ class Satellites:
         """The device was deleted in Home Assistant."""
         if self.tablets.pop(tablet_id, None) is not None:
             self._save()
+
+    @callback
+    def power(self, tablet: Tablet, battery: int, charging: bool) -> None:
+        """The tablet's battery, as its wall app reads it. -1: the app cannot tell."""
+        level = battery if 0 <= battery <= 100 else None
+        if (tablet.battery, tablet.charging) == (level, charging):
+            return
+        tablet.battery, tablet.charging = level, charging
+        async_dispatcher_send(self.hass, signal_power(tablet.id))
+        self.care.check(tablet)
+
+    @callback
+    def set_care(self, tablet: Tablet, *, plug: str | None = None, low: int | None = None, high: int | None = None) -> None:
+        """Battery care's plug or band, chosen on the tablet's device in Home Assistant."""
+        if plug is not None:
+            tablet.plug = plug
+        if low is not None:
+            tablet.care_low = low
+        if high is not None:
+            tablet.care_high = high
+        # The band always leaves room to charge: "from" stays at least 10 below "up to".
+        if tablet.care_high - tablet.care_low < 10:
+            if low is not None:
+                tablet.care_high = min(100, tablet.care_low + 10)
+            else:
+                tablet.care_low = max(5, tablet.care_high - 10)
+        self._save()
+        async_dispatcher_send(self.hass, signal_power(tablet.id))
+        self.care.check(tablet)
+
+    @callback
+    def command(self, tablet: Tablet, action: str) -> None:
+        """Tells the tablet to do something now: "reload" its page, or "wake" its screen."""
+        if tablet.send is None:
+            raise ConnectionError(f"{tablet.name or tablet.id} is not connected")
+        tablet.send({"action": action})
 
     async def play(self, tablet: Tablet, command: dict[str, Any]) -> None:
         """Sends something to play, and waits until the tablet has played it."""
@@ -284,6 +364,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_done)
     websocket_api.async_register_command(hass, ws_state)
     websocket_api.async_register_command(hass, ws_watching)
+    websocket_api.async_register_command(hass, ws_power)
     websocket_api.async_register_command(hass, ws_heard)
     websocket_api.async_register_command(hass, ws_heard_list)
 
@@ -500,6 +581,24 @@ def ws_watching(hass: HomeAssistant, connection: websocket_api.ActiveConnection,
     tablet = _tablet(hass, msg["tablet"])
     if tablet:
         tablet.watching = msg["title"].strip()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/satellite/power",
+        vol.Required("tablet"): str,
+        vol.Required("battery"): vol.All(vol.Coerce(int), vol.Range(min=-1, max=100)),
+        vol.Required("charging"): bool,
+    }
+)
+@callback
+def ws_power(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The tablet's battery and whether it charges: its Battery and Charging sensors, and battery care."""
+    satellites: Satellites = hass.data[SATELLITES]
+    tablet = _tablet(hass, msg["tablet"])
+    if tablet and tablet.connected:
+        satellites.power(tablet, msg["battery"], msg["charging"])
     connection.send_result(msg["id"])
 
 

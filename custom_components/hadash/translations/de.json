@@ -14,6 +14,38 @@
           "default": "Standard",
           "relaxed": "Entspannt"
         }
+      },
+      "charging_plug": {
+        "name": "Ladesteckdose",
+        "state": {
+          "none": "Keine"
+        }
+      }
+    },
+    "sensor": {
+      "battery": {
+        "name": "Akku"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "Lädt"
+      }
+    },
+    "button": {
+      "reload": {
+        "name": "Seite neu laden"
+      },
+      "wake": {
+        "name": "Bildschirm wecken"
+      }
+    },
+    "number": {
+      "charge_from": {
+        "name": "Laden ab"
+      },
+      "charge_to": {
+        "name": "Laden bis"
       }
     }
   },

@@ -1,7 +1,36 @@
 {
   "services": {
-    "show_note": { "service": "mdi:note-text-outline" },
-    "clear_note": { "service": "mdi:note-remove-outline" },
-    "turn_on_for": { "service": "mdi:timer-outline" }
+    "show_note": {
+      "service": "mdi:note-text-outline"
+    },
+    "clear_note": {
+      "service": "mdi:note-remove-outline"
+    },
+    "turn_on_for": {
+      "service": "mdi:timer-outline"
+    }
+  },
+  "entity": {
+    "button": {
+      "reload": {
+        "default": "mdi:refresh"
+      },
+      "wake": {
+        "default": "mdi:tablet-dashboard"
+      }
+    },
+    "select": {
+      "charging_plug": {
+        "default": "mdi:power-plug-battery-outline"
+      }
+    },
+    "number": {
+      "charge_from": {
+        "default": "mdi:battery-arrow-up-outline"
+      },
+      "charge_to": {
+        "default": "mdi:battery-check-outline"
+      }
+    }
   }
 }
