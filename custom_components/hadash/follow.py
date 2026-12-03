@@ -67,6 +67,10 @@ RECHECK_S = 10.0
 STILL_HERE_S = 45.0
 # How long "Continue here" waits for a tap.
 OFFER_S = 60.0
+# After "Not now" (the close button, Back on a TV remote), the same thing is not offered again in that room for this long.
+DECLINED_S = 30 * 60.0
+# A card nobody answered is not offered again in that room for this long (a camera sees someone every few seconds).
+UNANSWERED_S = 10 * 60.0
 # A video goes on this much earlier than where it left off.
 REWIND_S = 3.0
 # A paused video, or a report that old, is not offered any more.
@@ -183,6 +187,8 @@ class Follow:
         self.moved_at: dict[str, float] = {}
         # "Continue here" cards: id -> (screen, candidate, cancel).
         self.offers: dict[str, tuple[str, Candidate, Any]] = {}
+        # (room, thing) -> until when it is not offered again: said "Not now", or nobody answered.
+        self.declined: dict[tuple[str, str], float] = {}
         # Screens where someone was noticed while the old room was not quiet yet: when it started.
         self.waiting: dict[str, float] = {}
         # The "look again" timer of each waiting screen.
@@ -452,6 +458,8 @@ class Follow:
         for c in self.candidates(screen, now):
             if c.report and now - self.moved_at.get(self._key(c), -1e9) < SETTLE_S:
                 continue
+            if now < self.declined.get((here, self._key(c)), 0):
+                continue
             quiet = self.quiet(c.from_area, now) if c.from_area else None
             if quiet is False:
                 # The old room still shows someone (a motion sensor stays on a while): look again in a moment.
@@ -506,7 +514,7 @@ class Follow:
 
         @callback
         def expire(_now: Any) -> None:
-            self.end_offer(oid)
+            self.decline(oid, UNANSWERED_S)
 
         self.offers[oid] = (screen, c, async_call_later(self.hass, OFFER_S, expire))
         message = {
@@ -532,6 +540,17 @@ class Follow:
         for wall in self._walls(screen):
             wall.send({"action": "follow_offer_end", "offer": oid})
         return screen, c
+
+    @callback
+    def decline(self, oid: str, seconds: float = DECLINED_S) -> None:
+        """Not now, or no answer: the card goes, and the same thing is not offered again in that room for a while."""
+        found = self.end_offer(oid)
+        if found is None:
+            return
+        screen, c = found
+        now = time.monotonic()
+        self.declined = {k: until for k, until in self.declined.items() if until > now}
+        self.declined[(self.area_of(screen) or screen, self._key(c))] = now + seconds
 
     async def take(self, oid: str) -> dict[str, Any]:
         found = self.end_offer(oid)
@@ -650,7 +669,7 @@ def _follow(hass: HomeAssistant) -> Follow:
 def async_setup(hass: HomeAssistant) -> None:
     hass.data[FOLLOW] = Follow(hass)
     hass.data[FOLLOW].async_start()
-    for command in (ws_report, ws_seen, ws_here, ws_take):
+    for command in (ws_report, ws_seen, ws_here, ws_take, ws_dismiss):
         websocket_api.async_register_command(hass, command)
 
 
@@ -720,3 +739,10 @@ async def ws_here(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
 @websocket_api.async_response
 async def ws_take(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     connection.send_result(msg["id"], await _follow(hass).take(msg["offer"]))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/follow/dismiss", vol.Required("offer"): str})
+@callback
+def ws_dismiss(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    _follow(hass).decline(msg["offer"])
+    connection.send_result(msg["id"])
