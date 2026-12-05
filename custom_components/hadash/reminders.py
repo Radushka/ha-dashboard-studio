@@ -16,7 +16,14 @@ everywhere. hadash.clear_note takes it away from an automation. A note has kind 
 and until_entity, until_state and until (ISO time) when it goes away by itself.
 
 One reminder: {id, text, kind: "time" | "arrive" | "done", at (ISO time), person (person.x), entity (the machine),
-for (person.x it is for, may be ""), tablet, where, due (ISO time when it came, or None), created}.
+for (person.x it is for, may be ""), tablet, where, due (ISO time when it came, or None), created, everyone (every
+tablet says it), repeat}.
+
+Schedules: a reminder at a time can come again. repeat {days: [0-6, 0 is Sunday], time: "HH:MM"} comes on those days
+at that time ("every weekday at 7:30"); repeat {every: minutes, from: "HH:MM", to: "HH:MM"} comes every so many
+minutes in the awake hours ("every 2 hours"). When it comes, its next time is set at once, so it keeps coming even
+if nobody touches the note. Done only puts the note away; cancel (voice) takes the reminder away. Later makes a
+one-time copy that comes in 10 minutes.
 """
 
 from __future__ import annotations
@@ -64,6 +71,19 @@ REMINDER_SCHEMA = vol.Schema(
         vol.Optional("for", default=""): vol.All(str, vol.Length(max=80)),
         vol.Optional("tablet", default=""): vol.All(str, vol.Length(max=80)),
         vol.Optional("where", default=""): vol.All(str, vol.Length(max=80)),
+        vol.Optional("everyone", default=False): bool,
+        vol.Optional("repeat"): vol.Any(
+            None,
+            {
+                vol.Required("days"): vol.All([vol.All(int, vol.Range(min=0, max=6))], vol.Length(min=1, max=7)),
+                vol.Required("time"): vol.All(str, vol.Match(r"^\d{2}:\d{2}$")),
+            },
+            {
+                vol.Required("every"): vol.All(int, vol.Range(min=15, max=12 * 60)),
+                vol.Optional("from", default="08:00"): vol.All(str, vol.Match(r"^\d{2}:\d{2}$")),
+                vol.Optional("to", default="22:00"): vol.All(str, vol.Match(r"^\d{2}:\d{2}$")),
+            },
+        ),
     }
 )
 
@@ -110,6 +130,8 @@ class ReminderStore:
         r = {**reminder, "due": None, "created": dt_util.utcnow().isoformat()}
         if r["kind"] == "time" and not _when(r.get("at")):
             raise vol.Invalid("A reminder at a time needs a time.")
+        if r.get("repeat") and r["kind"] != "time":
+            raise vol.Invalid("Only a reminder at a time can repeat.")
         if r["kind"] == "arrive" and not r.get("person"):
             raise vol.Invalid("A reminder on arrival needs a person.")
         if r["kind"] == "done" and not r.get("entity"):
@@ -130,9 +152,30 @@ class ReminderStore:
             self._changed()
         return before - len(self.items)
 
+    def dismiss(self, ids: list[str]) -> int:
+        """Done: a reminder that repeats only puts its note away; the others go."""
+        keep = [r for r in self.items if r["id"] in ids and r.get("repeat")]
+        for r in keep:
+            r["due"] = None
+        gone = self.remove([rid for rid in ids if rid not in {r["id"] for r in keep}], quiet=True)
+        if keep or gone:
+            self._changed()
+        return gone + len(keep)
+
     def later(self, rid: str, minutes: int) -> bool:
         """Comes back in a few minutes, as a reminder at a time."""
         for r in self.items:
+            if r["id"] == rid and r.get("repeat"):
+                # The schedule stays; a one-time copy comes back in a few minutes.
+                if len(self.items) >= MAX_REMINDERS:
+                    return False
+                at = (dt_util.utcnow() + timedelta(minutes=minutes)).isoformat()
+                copy = {**r, "id": f"{rid[:50]}_l{secrets.token_hex(3)}", "repeat": None, "kind": "time", "at": at, "due": None}
+                r["due"] = None
+                self.items.append(copy)
+                self._arm(copy)
+                self._changed()
+                return True
             if r["id"] == rid:
                 if unsub := self._watch.pop(rid, None):
                     unsub()
@@ -222,13 +265,20 @@ class ReminderStore:
     # ---- Watching for the moment ----
 
     def _arm(self, r: dict[str, Any]) -> None:
-        if r.get("due"):
+        # A reminder that repeats waits for its next time even while its note is up.
+        if r.get("due") and not r.get("repeat"):
             return
         rid = r["id"]
         if r["kind"] == "time":
             when = _when(r.get("at"))
             if not when:
                 return
+            if r.get("repeat") and when <= dt_util.utcnow() - timedelta(minutes=10):
+                # Missed long ago while Home Assistant was off: the next time, not an old one.
+                when = next_time(r["repeat"], dt_util.now())
+                if when is None:
+                    return
+                r["at"] = when.isoformat()
             if when <= dt_util.utcnow():
                 # Missed while Home Assistant was off: it comes now.
                 self.hass.loop.call_soon(self._fire, rid)
@@ -266,11 +316,18 @@ class ReminderStore:
     @callback
     def _fire(self, rid: str) -> None:
         r = next((x for x in self.items if x["id"] == rid), None)
-        if r is None or r.get("due"):
+        if r is None or (r.get("due") and not r.get("repeat")):
             return
         if unsub := self._watch.pop(rid, None):
             unsub()
         r["due"] = dt_util.utcnow().isoformat()
+        if r.get("repeat"):
+            # After this time, even when it came early or late.
+            was = _when(r.get("at")) or dt_util.utcnow()
+            when = next_time(r["repeat"], max(was, dt_util.utcnow()) + timedelta(minutes=1))
+            if when is not None:
+                r["at"] = when.isoformat()
+                self._arm(r)
         self._changed()
         self.hass.bus.async_fire(EVENT, {"id": rid, "text": r["text"], "for": r.get("for", ""), "kind": r["kind"]})
         person = r.get("for") or ""
@@ -308,6 +365,37 @@ def phone_services(hass: HomeAssistant, person: str) -> list[str]:
     return out
 
 
+def next_time(repeat: dict[str, Any], after: datetime) -> datetime | None:
+    """The next time a reminder that repeats comes, after this local time (UTC)."""
+    local = dt_util.as_local(after)
+
+    def hm(value: str) -> tuple[int, int]:
+        h, m = (int(x) for x in value.split(":"))
+        return min(h, 23), min(m, 59)
+
+    if every := repeat.get("every"):
+        fh, fm = hm(repeat.get("from") or "08:00")
+        th, tm = hm(repeat.get("to") or "22:00")
+        day = local.replace(hour=fh, minute=fm, second=0, microsecond=0)
+        for plus in range(2):
+            start = day + timedelta(days=plus)
+            end = start.replace(hour=th, minute=tm)
+            step = start
+            while step <= end:
+                if step > local:
+                    return dt_util.as_utc(step)
+                step += timedelta(minutes=every)
+        return None
+    days = repeat.get("days") or []
+    h, m = hm(repeat.get("time") or "09:00")
+    for plus in range(8):
+        when = (local + timedelta(days=plus)).replace(hour=h, minute=m, second=0, microsecond=0)
+        # Sunday is 0 here, as on the tablets.
+        if when > local and (when.weekday() + 1) % 7 in days:
+            return dt_util.as_utc(when)
+    return None
+
+
 def _when(at: str | None) -> datetime | None:
     if not at:
         return None
@@ -321,7 +409,7 @@ async def async_setup(hass: HomeAssistant) -> None:
     store = ReminderStore(hass)
     await store.async_load()
     hass.data[REMINDERS] = store
-    for command in (ws_list, ws_add, ws_done, ws_later, ws_subscribe, ws_phone):
+    for command in (ws_list, ws_add, ws_done, ws_cancel, ws_later, ws_subscribe, ws_phone):
         websocket_api.async_register_command(hass, command)
 
     async def show(call: ServiceCall) -> None:
@@ -373,6 +461,14 @@ def ws_add(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg:
 @websocket_api.websocket_command({vol.Required("type"): "hadash/reminders/done", vol.Required("ids"): [str]})
 @callback
 def ws_done(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    removed = hass.data[REMINDERS].dismiss(msg["ids"])
+    connection.send_result(msg["id"], {"removed": removed})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/reminders/cancel", vol.Required("ids"): [str]})
+@callback
+def ws_cancel(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Takes reminders away, schedule and all ("cancel the reminder to water the plants")."""
     removed = hass.data[REMINDERS].remove(msg["ids"])
     connection.send_result(msg["id"], {"removed": removed})
 
