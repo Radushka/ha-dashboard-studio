@@ -94,6 +94,17 @@ class StudioTvs:
         return True
 
     @callback
+    def tell(self, tv_id: str, event: dict[str, Any]) -> bool:
+        """Sends something to a TV that is connected now (Move to… opens a video there). False when it is not."""
+        links = list(self._links.get(tv_id, {}).values())
+        for send in links:
+            send(event)
+        return bool(links)
+
+    def connected(self, tv_id: str) -> bool:
+        return bool(self._links.get(tv_id))
+
+    @callback
     def listing(self) -> list[dict[str, Any]]:
         now = time.time()
         areas = ar.async_get(self.hass)

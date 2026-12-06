@@ -1906,6 +1906,20 @@ class DashboardStudioAPI(llm.API):
             tools += [OverviewTool(), CardTypesTool(), FindDevicesTool(), GetScreenTool(), SaveScreenTool(),
                       AddScreenTool(), SetScreenLookTool(), FindSettingTool(), ChangeSettingTool()]
             prompt = f"{PROMPT}\n\n{prompt}"
+            # Studio Helper (helper.py): explain the home and make new automations, with a preview, a yes and Undo.
+            from .helper import HELPER, PROMPT as HELPER_PROMPT, helper_tools
+
+            if HELPER in self.hass.data:
+                tools += helper_tools()
+                prompt = f"{prompt}\n\n{HELPER_PROMPT}"
+        else:
+            # At a wall tablet (Pro), Studio Helper by voice: explain, and propose new things (helper.py).
+            from . import helper as studio_helper
+
+            store = self.hass.data.get(studio_helper.HELPER)
+            if store is not None and store.plan() != "free" and studio_helper.wall_name(self.hass, getattr(llm_context, "device_id", None)):
+                tools += studio_helper.helper_tools(admin=False)
+                prompt = f"{prompt}\n\n{studio_helper.WALL_PROMPT}"
         return llm.APIInstance(api=self, api_prompt=prompt, llm_context=llm_context, tools=tools)
 
 

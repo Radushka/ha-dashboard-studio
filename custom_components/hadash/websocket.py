@@ -70,6 +70,12 @@ def async_register_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_draft_save)
     websocket_api.async_register_command(hass, ws_draft_subscribe)
     websocket_api.async_register_command(hass, ws_agents)
+    websocket_api.async_register_command(hass, ws_helper_get)
+    websocket_api.async_register_command(hass, ws_helper_subscribe)
+    websocket_api.async_register_command(hass, ws_helper_undo)
+    websocket_api.async_register_command(hass, ws_helper_approve)
+    websocket_api.async_register_command(hass, ws_helper_dismiss)
+    websocket_api.async_register_command(hass, ws_helper_check)
     websocket_api.async_register_command(hass, ws_tv_find)
     websocket_api.async_register_command(hass, ws_tv_setup)
     websocket_api.async_register_command(hass, ws_tv_forget)
@@ -535,3 +541,84 @@ def ws_draft_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConn
 def ws_agents(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """The AI agents set up in Home Assistant for the Ask box; "ready" ones may use Dashboard Studio."""
     connection.send_result(msg["id"], {"agents": conversation_agents(hass)})
+
+
+# Studio Helper (helper.py): the changes it made, with Undo, and the proposals waiting for a yes.
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper"})
+@callback
+def ws_helper_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """{changes (newest first), pending, plan, free_left (null means no limit)}."""
+    from .helper import HELPER
+
+    connection.send_result(msg["id"], hass.data[HELPER].public())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/subscribe"})
+@callback
+def ws_helper_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The same, each time something changes."""
+    from .helper import HELPER
+
+    @callback
+    def forward(data: dict[str, Any]) -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], data))
+
+    connection.subscriptions[msg["id"]] = hass.data[HELPER].async_listen(forward)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/undo", vol.Required("change"): str})
+@websocket_api.async_response
+async def ws_helper_undo(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Undo one change from the studio's Changes list."""
+    from .helper import HELPER, HelperProblem
+
+    try:
+        change = await hass.data[HELPER].async_undo(msg["change"])
+    except HelperProblem as err:
+        connection.send_error(msg["id"], "cannot_undo", str(err))
+        return
+    connection.send_result(msg["id"], {"undone": change["id"], "note": change.get("note")})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/approve", vol.Required("proposal"): str})
+@websocket_api.async_response
+async def ws_helper_approve(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """An administrator's Approve in the studio: does a proposal, such as one asked for at a wall tablet."""
+    from .helper import HELPER, Actor, HelperProblem
+
+    user = connection.user
+    try:
+        change = await hass.data[HELPER].async_apply(msg["proposal"], Actor(user.name if user else None, True, None), approved=True)
+    except HelperProblem as err:
+        connection.send_error(msg["id"], "cannot_apply", str(err))
+        return
+    connection.send_result(msg["id"], {"change": change["id"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/dismiss", vol.Required("proposal"): str})
+@callback
+def ws_helper_dismiss(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """No to a proposal: it goes, and nothing changes."""
+    from .helper import HELPER
+
+    hass.data[HELPER].dismiss(msg["proposal"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/check"})
+@websocket_api.async_response
+async def ws_helper_check(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Check now: the Morning fix list, at once."""
+    from .helper import HELPER
+    from .helper_morning import async_check
+
+    connection.send_result(msg["id"], await async_check(hass, hass.data[HELPER], tell=False))

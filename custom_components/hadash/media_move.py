@@ -49,6 +49,9 @@ def first_video(page: str) -> str | None:
     return m.group(1) if m else None
 
 
+SERIES_WORDS = {"official", "video", "full", "episode", "live", "stand", "up", "standup", "comedy", "special", "the", "and", "of", "in"}
+
+
 def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 1}
 
@@ -88,7 +91,12 @@ def video_cards(page: str) -> list[dict[str, Any]]:
 def best_card(cards: list[dict[str, Any]], title: str, channel: str | None) -> dict[str, Any] | None:
     """The card that is this video: most of the title's words, the same channel helps. None when no card is
     close enough: a wrong picture is worse than none (the app's mark shows then)."""
-    want, ch = _words(title), _words(channel or "")
+    ch = _words(channel or "")
+    # The words that tell this video apart: not the channel's name, not the words of a series' common tail
+    # ("| Max Amini | Stand-up Comedy" matched another video of the same series, 6 Dec 2026).
+    want = _words(title) - ch - SERIES_WORDS
+    if not want:
+        want = _words(title)
     best, best_score = None, 0.0
     for c in cards:
         overlap = len(want & _words(c["title"])) / max(1, len(want))
@@ -164,15 +172,99 @@ def targets(hass: HomeAssistant, entity_id: str) -> list[dict[str, str]]:
                 out.append({"id": other.entity_id, "name": str(other.attributes.get("friendly_name") or other.entity_id), "how": "group"})
         return out
     if is_youtube(state):
-        from .send import SEND  # noqa: PLC0415
-
-        sender = hass.data.get(SEND)
-        out = [{"id": f"screen:{s['id']}", "name": s["name"], "how": "screen"} for s in (sender.screens() if sender else []) if s.get("on") or s.get("tv")]
-        for atv in hass.states.async_all("media_player"):
-            if atv.state != "unavailable" and _platform(hass, atv.entity_id) == "apple_tv":
-                out.append({"id": f"appletv:{atv.entity_id}", "name": str(atv.attributes.get("friendly_name") or atv.entity_id), "how": "appletv"})
-        return out
+        return _video_places(hass, state)
     return []
+
+
+def _video_places(hass: HomeAssistant, state: State) -> list[dict[str, str]]:
+    """Where a video can go, each named by its room and what it is ("Living Room · Apple TV", "Kitchen · Tablet"),
+    so a room's wall screen and its Apple TV never read the same. Only places that can be reached now."""
+    from .const import TVS  # noqa: PLC0415
+    from .send import SEND  # noqa: PLC0415
+    from .studio_tv import KEY as STUDIO_TVS  # noqa: PLC0415
+
+    sender = hass.data.get(SEND)
+    studio = hass.data.get(STUDIO_TVS)
+    walls = [t for t in (studio.listing() if studio else []) if t.get("kind") == "wall"]
+    firetv_screens = {tv.get("screen") for tv in (getattr(hass.data.get(TVS), "tvs", {}) or {}).values()}
+    own_host = state.attributes.get("firetv_host")
+    own_screen = ((getattr(hass.data.get(TVS), "tvs", {}) or {}).get(own_host) or {}).get("screen") if own_host else None
+    out: list[dict[str, str]] = []
+    for s in sender.screens() if sender else []:
+        if not (s.get("on") or s.get("tv")) or s["id"] == own_screen:
+            continue
+        models = [str(w.get("model") or "") for w in walls if w.get("screen") == s["id"]]
+        kind = "Fire TV" if s["id"] in firetv_screens else device_kind(models[0] if models else "")
+        out.append({"id": f"screen:{s['id']}", "name": s["name"], "how": "screen", "kind": kind})
+    for atv in hass.states.async_all("media_player"):
+        if _platform(hass, atv.entity_id) != "apple_tv" or atv.entity_id == state.entity_id:
+            continue
+        if atv.state == "unavailable":
+            continue  # Home Assistant's link to it is lost: it cannot be reached now.
+        out.append({"id": f"appletv:{atv.entity_id}", "name": _room_name(hass, atv), "how": "appletv", "kind": "Apple TV"})
+    # Apple TVs with Studio TV but no Home Assistant Apple TV link (the Bedroom one): Studio TV opens the video itself.
+    for tv in studio.listing() if studio else []:
+        if tv.get("kind") == "appletv" and studio.connected(tv["id"]):
+            room = tv.get("room") or tv.get("name") or "Apple TV"
+            if not any(o["how"] == "appletv" and _plain(o["name"]) == _plain(room) for o in out):
+                out.append({"id": f"studiotv:{tv['id']}", "name": room, "how": "studiotv", "kind": "Apple TV"})
+    return out
+
+
+def apple_tv_at(hass: HomeAssistant, address: str) -> str | None:
+    """The Apple TV player of the Home Assistant Apple TV entry at this IP address. Studio TV tells its own address,
+    since tvOS gives apps only "Apple TV" as the name (two Apple TVs on at once could not tell which is here)."""
+    for entry in hass.config_entries.async_entries("apple_tv"):
+        if str(entry.data.get("address") or "") != address:
+            continue
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
+            if e.domain == "media_player":
+                return e.entity_id
+    return None
+
+
+def device_kind(model: str) -> str:
+    """What a wall device is, short, as the screens list and Move to… name it: "Fire TV", "Fire tablet", "iPad",
+    "Tablet" (another Android), "Browser" (nothing known). The same rule as the Studio's (lib/deviceKind.ts)."""
+    m = model.lower()
+    if not m:
+        return "Browser"
+    if "fire tv" in m or m.startswith("aft"):
+        return "Fire TV"
+    if m.startswith(("fire", "kf")):
+        return "Fire tablet"
+    if "ipad" in m:
+        return "iPad"
+    return "Tablet"
+
+
+def _room_name(hass: HomeAssistant, s: State) -> str:
+    """A player's room name (its area), else its own name."""
+    from homeassistant.helpers import area_registry as ar  # noqa: PLC0415
+    from .follow import FOLLOW  # noqa: PLC0415
+
+    follow = hass.data.get(FOLLOW)
+    area = follow.entity_area(s.entity_id) if follow else None
+    if area and (a := ar.async_get(hass).async_get_area(area)):
+        return a.name
+    return str(s.attributes.get("friendly_name") or s.entity_id)
+
+
+async def _wall_lets_go(hass: HomeAssistant, state: State, to_name: str) -> bool:
+    """The video played in our wall app on a Fire TV: its page lets go the way Room to room's does ("Now in …",
+    with Bring back), since a remote key does not reach YouTube's player inside the page. True when it did."""
+    from .const import TVS  # noqa: PLC0415
+    from .follow import FOLLOW  # noqa: PLC0415
+
+    host = state.attributes.get("firetv_host")
+    follow = hass.data.get(FOLLOW)
+    if not host or follow is None or not state.attributes.get("media_content_id"):
+        return False
+    screen = (hass.data[TVS].tvs.get(host) or {}).get("screen")
+    walls = follow._walls(screen) if screen is not None else []
+    for wall in walls:
+        wall.send({"action": "follow_gone", "to": to_name, "kind": "video"})
+    return bool(walls)
 
 
 def _plain(text: str) -> str:
@@ -196,8 +288,9 @@ def here_target(hass: HomeAssistant, entity_id: str, screen: str | None = None, 
     area: str | None = None
     if tv_name:
         want = _plain(tv_name)
-        atv = next((s.entity_id for s in hass.states.async_all("media_player") if _platform(hass, s.entity_id) == "apple_tv"
-                    and want and _plain(str(s.attributes.get("friendly_name") or "")) == want), None)
+        atv = apple_tv_at(hass, tv_name[3:]) if tv_name.startswith("ip:") else next(
+            (s.entity_id for s in hass.states.async_all("media_player") if _platform(hass, s.entity_id) == "apple_tv"
+             and want and _plain(str(s.attributes.get("friendly_name") or "")) == want), None)
         if atv == entity_id:
             return None
         if atv and (t := ids.get(f"appletv:{atv}")):
@@ -228,10 +321,12 @@ async def move(hass: HomeAssistant, entity_id: str, target: str) -> dict[str, An
 
         await play_on(hass, state, target[8:])
         return {"ok": True}
-    if target.startswith(("screen:", "appletv:")):
+    if target.startswith(("screen:", "appletv:", "studiotv:")):
         title = str(state.attributes.get("media_title"))
         channel = state.attributes.get("media_artist")
-        vid = await find_video(hass, title, channel)
+        # A video the player names itself (our wall app's watch view) needs no search.
+        known = state.attributes.get("media_content_id")
+        vid = known if isinstance(known, str) and re.fullmatch(r"[\w-]{11}", known) else await find_video(hass, title, channel)
         if not vid:
             return {"ok": False}
         if target.startswith("screen:"):
@@ -240,10 +335,17 @@ async def move(hass: HomeAssistant, entity_id: str, target: str) -> dict[str, An
             came = str(state.attributes.get("friendly_name") or entity_id)
             command = {"action": "video", "id": vid, "title": title, "author": channel or "", "start": live_second(state), "came": came}
             said = await hass.data[FOLLOW].deliver(target[7:], command, wake=True, came=came, to_name=chosen["name"])
+        elif target.startswith("studiotv:"):
+            from .studio_tv import KEY as STUDIO_TVS  # noqa: PLC0415
+
+            # Studio TV opens it in YouTube itself (no Home Assistant link to that Apple TV), at the same second.
+            ok = hass.data[STUDIO_TVS].tell(target[9:], {"open": youtube_link(vid, live_second(state)), "start": live_second(state)})
+            said = {"ok": ok}
         else:
             said = await open_on_apple_tv(hass, target[8:], vid, live_second(state))
         if said.get("ok"):
-            await hass.services.async_call("media_player", "media_pause", {"entity_id": entity_id}, blocking=False)
+            if not await _wall_lets_go(hass, state, chosen["name"]):
+                await hass.services.async_call("media_player", "media_pause", {"entity_id": entity_id}, blocking=False)
         return said
     from .follow import join_then_leave  # noqa: PLC0415
 
@@ -280,12 +382,24 @@ async def open_on_apple_tv(hass: HomeAssistant, atv: str, video_id: str, start: 
             await asyncio.sleep(0.5)
             if (s := hass.states.get(atv)) is not None and s.state not in ("off", "standby"):
                 break
-    await hass.services.async_call(
-        "media_player", "play_media", {"entity_id": atv, "media_content_type": "app", "media_content_id": youtube_link(video_id, start)}, blocking=True
-    )
+    link = youtube_link(video_id, start)
+    await hass.services.async_call("media_player", "play_media", {"entity_id": atv, "media_content_type": "app", "media_content_id": link}, blocking=True)
+    # YouTube starting cold on the Apple TV opens its home and drops the link (Radu's first try, 6 Dec 2026): when the
+    # video does not play within a few seconds, the link is sent once more, to the app that is open now.
+    if not await _plays_soon(hass, atv, 8.0):
+        await hass.services.async_call("media_player", "play_media", {"entity_id": atv, "media_content_type": "app", "media_content_id": link}, blocking=True)
     if start > 0:
         await seek_when_playing(hass, atv, start)
     return {"ok": True}
+
+
+async def _plays_soon(hass: HomeAssistant, atv: str, seconds: float) -> bool:
+    for _ in range(int(seconds * 2)):
+        await asyncio.sleep(0.5)
+        s = hass.states.get(atv)
+        if s is not None and s.state == "playing" and s.attributes.get("media_title"):
+            return True
+    return False
 
 
 async def seek_when_playing(hass: HomeAssistant, atv: str, start: int) -> None:

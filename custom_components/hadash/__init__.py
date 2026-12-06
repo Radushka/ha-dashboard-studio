@@ -32,6 +32,7 @@ from .replay import async_setup as async_setup_replay
 from .door_tv import async_setup as async_setup_door_tv
 from .studio_tv import async_setup as async_setup_studio_tv
 from .habits import async_setup as async_setup_habits
+from .helper import async_setup_helper
 from .safety import async_setup as async_setup_safety
 from .phones import async_setup as async_setup_phones
 from .guest_link import async_setup as async_setup_guest_link
@@ -155,6 +156,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_drive(hass)
     # Habits: the home learns the family's days and offers ready automations, one tap to accept (one free, Pro for all).
     await async_setup_habits(hass)
+    # Studio Helper: set up and fix Home Assistant by asking, with a preview, a clear yes and Undo (helper.py).
+    await async_setup_helper(hass)
     # Doorstep watch: our own package monitor, for cameras with an area marked in the studio. It starts once the
     # cameras are up, and looks only after a person leaves.
     hass.data[DOORSTEP] = DoorstepWatch(hass)

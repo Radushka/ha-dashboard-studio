@@ -11,6 +11,7 @@ It reads the TV every 10 seconds; a TV remote tile that is open reads it faster 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import time
 import logging
 from typing import Any
 
@@ -55,6 +56,7 @@ APP_NAMES = {
     "com.lukaps.wall": "Dashboard Studio",
 }
 # The home screen is no app: the player then says only that the TV is on.
+WALL_APP = "com.lukaps.wall"
 HOME_SCREENS = {"com.amazon.tv.launcher", "com.amazon.firebat"}
 
 
@@ -125,6 +127,7 @@ class FireTvPlayer(MediaPlayerEntity):
 
     @callback
     def _heard(self, now: dict[str, Any]) -> None:
+        now = self._with_wall_video(now)
         # The length found on YouTube stays while the same video plays (a tile's reading does not search).
         if now.get("title") and now.get("title") == self._now.get("title") and not now.get("duration") and not now.get("live"):
             now = {**now, **{k: self._now[k] for k in ("duration", "live") if k in self._now}}
@@ -137,15 +140,46 @@ class FireTvPlayer(MediaPlayerEntity):
         if link is None:
             self._now = {"reachable": False}
             return
-        self._now = await link.read_now()
+        self._now = self._with_wall_video(await link.read_now())
         link.share(self._now)
         await self._length_from_youtube()
+
+    def _with_wall_video(self, now: dict[str, Any]) -> dict[str, Any]:
+        """Our own wall app in front, playing a video in its watch view (Send to screen, Room to room, Move to…):
+        Android's media session does not see it, but the wall's page tells Room to room what it plays
+        (hadash/follow/report). So the TV says the same as for YouTube's own app: title, channel, playing or paused,
+        where it is, and the video's id (Move to… uses it, no search)."""
+        if (now.get("app") or "") != WALL_APP or not now.get("awake"):
+            return now
+        from .follow import FOLLOW  # noqa: PLC0415
+
+        follow = self.hass.data.get(FOLLOW)
+        screen = (self.hass.data[TVS].tvs.get(self._host) or {}).get("screen")
+        if follow is None or screen is None:
+            return now
+        found = [r for r in follow.reports.values() if r.screen == screen and r.item and r.item.get("kind") == "video" and r.item.get("id")]
+        if not found:
+            return now
+        r = max(found, key=lambda x: x.at)
+        playing = bool(r.item.get("playing"))
+        mono = time.monotonic()
+        return {
+            **now,
+            "playing": playing,
+            "paused": not playing,
+            "title": r.item.get("title") or "",
+            "sub": r.item.get("author") or "",
+            "video": r.item["id"],
+            "position": round(float(r.item.get("at") or 0), 1),
+            # The moment of the page's report, on the wall clock, in whole seconds so a repeated reading is the same.
+            "position_at": round(time.time() - (mono - r.at)),
+        }
 
     async def _length_from_youtube(self) -> None:
         """YouTube on a Fire TV tells no length: the same search that finds the video's picture gives it (or tells
         a live stream). One search per title, kept."""
         now = self._now
-        if now.get("duration") or now.get("live") or "youtube" not in (now.get("app") or "") or not now.get("title"):
+        if now.get("duration") or now.get("live") or not ("youtube" in (now.get("app") or "") or now.get("video")) or not now.get("title"):
             return
         from .media_move import video_info  # noqa: PLC0415
 
@@ -176,7 +210,27 @@ class FireTvPlayer(MediaPlayerEntity):
 
     @property
     def app_name(self) -> str | None:
+        # A video in the wall app's watch view is YouTube's own player.
+        if self._now.get("video"):
+            return "YouTube"
         return app_name(self._now.get("app") or "") or None
+
+    @property
+    def media_content_id(self) -> str | None:
+        return self._now.get("video")
+
+    @property
+    def media_content_type(self) -> str | None:
+        return "video" if self._now.get("video") else None
+
+    @property
+    def media_image_url(self) -> str | None:
+        vid = self._now.get("video")
+        return f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg" if vid else None
+
+    @property
+    def media_image_remotely_accessible(self) -> bool:
+        return True
 
     @property
     def media_title(self) -> str | None:
