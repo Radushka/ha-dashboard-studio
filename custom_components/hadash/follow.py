@@ -15,14 +15,15 @@ When it moves:
 1. Something plays on a screen in room A, and a screen in room B notices someone.
 2. Room A has been quiet for a while: no sign of anyone for QUIET_S seconds. Only a room that can tell counts:
    one with a sensor, or one whose screen saw faces or motion in the last hour.
-3. One person is home (or nobody is tracked): the screen in B takes it by itself. The new screen whispers "From
-   the kitchen"; the old one pauses and shows "Now in the living room" with Bring back.
-   More people at home, a room that cannot tell, or a paused video: B only offers it, with one tap ("Continue here").
+3. The screen in B only offers it, with one tap ("Continue here"). Nothing ever moves without that tap or a spoken
+   ask: someone who sits still in front of a TV looks like an empty room (Radu, 5 Dec 2026). After the tap the new
+   screen whispers "From the kitchen"; the old one pauses and shows "Now in the living room" with Bring back.
 4. "Bring it here" or "follow me" said to a screen (the closest one answers the wake word) takes the newest thing
    that plays in another room at once. Bring back on the old screen does the same.
 
 A TV takes things by itself only while it shows the dashboard. A video asked for by voice also wakes a Fire TV.
-Nothing here needs setup: the studio has one choice (by itself, ask first, off) in the main layout ("roomToRoom").
+Nothing here needs setup: the studio has one choice (ask first, off) in the main layout ("roomToRoom"). An older
+saved "auto" counts as ask first.
 
 Over the same websocket as everything else:
 - "hadash/follow/report": a screen says what it plays now (or nothing) and whether its page is seen.
@@ -36,6 +37,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import logging
+import re
 import secrets
 import time
 from typing import Any
@@ -76,11 +78,14 @@ REWIND_S = 3.0
 # A paused video, or a report that old, is not offered any more.
 STALE_S = 15 * 60.0
 SIGN_CLASSES = ("motion", "occupancy", "presence")
+# Sensors whose "on" means nobody, or something other than a person walking in: an Aqara FP2 shared over Matter
+# ("Signal Sync") shows up as occupancy sensors named "FP2 no presence", "FP2 no fall" and so on.
+NOT_A_SIGN = re.compile(r"\b(no|not|non|without|vacant|vacancy|empty|absent|absence|clear|cleared|unoccupied|fall|falls|fallen|down)\b", re.I)
 # MediaPlayerEntityFeature.GROUPING: the speaker can join another one.
 GROUPING = 524288
 # On these, the music goes on when the first speaker leaves its group.
 LEADER_MAY_LEAVE = ("sonos",)
-MODES = ("auto", "ask", "off")
+MODES = ("ask", "off")
 
 TEXT = {
     "pro": {
@@ -224,6 +229,8 @@ class Follow:
             return
         if (e := er.async_get(self.hass).async_get(new.entity_id)) and e.platform == DOMAIN:
             return
+        if not self.is_sign(new):
+            return
         area = self.entity_area(new.entity_id)
         if not area:
             return
@@ -240,7 +247,7 @@ class Follow:
     def mode(self) -> str:
         layout = self.hass.data[DOMAIN].layout or {}
         mode = layout.get("roomToRoom") if isinstance(layout, dict) else None
-        return mode if mode in MODES else "auto"
+        return mode if mode in MODES else "ask"
 
     # ---- Rooms ----
 
@@ -302,6 +309,11 @@ class Follow:
         found = ar.async_get(self.hass).async_get_area(area) if area else None
         return found.name if found else fallback
 
+    def is_sign(self, state: Any) -> bool:
+        """A sensor that turns on when someone is there (not "no presence", not a fall alarm)."""
+        names = [state.entity_id.split(".", 1)[-1].replace("_", " "), str(state.attributes.get("friendly_name") or "")]
+        return not any(NOT_A_SIGN.search(n) for n in names)
+
     def _sensors(self, area: str) -> list[Any]:
         # Our own room presence sensors are left out: the tablets' signs come here directly (rooms.py).
         reg = er.async_get(self.hass)
@@ -310,6 +322,7 @@ class Follow:
             for s in self.hass.states.async_all("binary_sensor")
             if s.attributes.get("device_class") in SIGN_CLASSES
             and self.entity_area(s.entity_id) == area
+            and self.is_sign(s)
             and not ((e := reg.async_get(s.entity_id)) and e.platform == DOMAIN)
         ]
 
@@ -342,14 +355,6 @@ class Follow:
         if not can_tell:
             return None
         return last is None or now - last >= QUIET_S
-
-    def people_home(self) -> int:
-        from .presence import is_home
-
-        people = self.hass.states.async_all("person")
-        if not people:
-            return 1
-        return sum(1 for p in people if is_home(self.hass, p))
 
     # ---- What plays ----
 
@@ -465,11 +470,8 @@ class Follow:
                 # The old room still shows someone (a motion sensor stays on a while): look again in a moment.
                 self._wait(screen, now)
                 return
-            sure = quiet is True and c.kind != "music" and c.report is not None and c.report.playing()
-            if sure and self.mode() == "auto" and self.people_home() <= 1:
-                self.hass.async_create_task(self.move(c, screen, "auto"))
-            else:
-                self.offer(screen, c)
+            # Never by itself: the new screen asks, and only a tap (or "bring it here") moves it.
+            self.offer(screen, c)
             self.waiting.pop(screen, None)
             return
 
