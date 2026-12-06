@@ -620,6 +620,12 @@ def ws_eufy_live(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     def send(event: dict[str, Any]) -> None:
         connection.send_message(websocket_api.event_message(msg["id"], event))
 
+    # Only Eufy cameras: another camera (a Tapo, 6 Dec 2026) got "retrying" for ever here, and a screen that asked
+    # never went on to Home Assistant's own stream.
+    entry = er.async_get(hass).async_get(msg["entity_id"])
+    if entry is None or entry.platform != "eufy_security":
+        connection.send_error(msg["id"], "not_eufy", "Not a Eufy camera: use Home Assistant's own stream")
+        return
     connection.send_result(msg["id"])
     live = lives(hass).get(msg["entity_id"])
     if (msg["picture"] or msg["auto"]) and not picture_wake_allowed(hass, msg["entity_id"]):

@@ -24,6 +24,7 @@ from .intercom import async_setup as async_setup_intercom
 from .gestures import async_setup as async_setup_gestures
 from .energy import async_setup as async_setup_energy
 from .drive import async_setup as async_setup_drive
+from .camera_live import async_setup as async_setup_camera_live
 from .eufy_live import async_setup as async_setup_eufy_live
 from .door_talk import async_setup as async_setup_door_talk
 from .notices import async_setup as async_setup_notices
@@ -142,6 +143,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_family_window(hass)
     # Eufy live: one owner for each Eufy camera's video, shared by every screen, and an early wake on a ring.
     await async_setup_eufy_live(hass)
+    await async_setup_camera_live(hass)
     # Talk at the door (Pro): a tablet's voice comes out of the Eufy doorbell, through the Eufy add-on.
     await async_setup_door_talk(hass)
     # Home replay (Pro): a picture of each ring and parcel of the day, for the wall's short film of the day.
