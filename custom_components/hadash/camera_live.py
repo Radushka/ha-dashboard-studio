@@ -11,6 +11,9 @@ as fragmented MP4, frame by frame, about 1 s late. A camera is handed to go2rtc 
    2024.11). It cannot be reached from the network, so the screen reads the video through Home Assistant, signed in
    with its own token: /api/hadash/camera/live.mp4?src=<name>. Else the go2rtc add-on, read straight from port 1984.
    Without either, the screen plays Home Assistant's HLS. go2rtc opens the camera only while a screen reads it.
+   A camera Home Assistant's own go2rtc already has under its entity id (Home Assistant's WebRTC, a wall or a browser
+   showing it) is shared instead: one connection to the camera for everyone. A Tapo lets only a few in at once, and a
+   second one of our own was refused (502, "just a still picture" on the Bedroom Apple TV, 7 Dec 2026).
 3. A minute after the last screen left, the stream is taken out of go2rtc again. Nothing is written to any go2rtc
    settings (streams are added and removed at runtime), and leftovers from before a restart are taken out at start.
 """
@@ -108,11 +111,14 @@ class Go2rtc:
 class CameraLives:
     """The cameras handed to go2rtc now, and the screens that watch each."""
 
-    def __init__(self, hass: HomeAssistant, go2rtc: Go2rtc | None = None) -> None:
+    def __init__(self, hass: HomeAssistant, go2rtc: Go2rtc | None = None, share: bool = False) -> None:
         self.hass = hass
         self.go2rtc = go2rtc or Go2rtc(hass)
         self.viewers: dict[str, int] = {}
         self.added: set[str] = set()
+        # Home Assistant's own go2rtc: its streams by entity id are used as they are, never added or taken out.
+        self.share = share
+        self.shared: set[str] = set()
         self._later: dict[str, asyncio.TimerHandle] = {}
         self._lock = asyncio.Lock()
 
@@ -122,6 +128,16 @@ class CameraLives:
         async with self._lock:
             if (h := self._later.pop(name, None)) is not None:
                 h.cancel()
+            if self.share and name not in self.added:
+                try:
+                    theirs = entity_id in await self.go2rtc.names()
+                except Exception as err:  # noqa: BLE001 - go2rtc not answering: adding ours says so
+                    _LOGGER.debug("go2rtc: could not list streams: %s", err)
+                    theirs = False
+                if theirs:
+                    self.shared.add(entity_id)
+                    self.viewers[entity_id] = self.viewers.get(entity_id, 0) + 1
+                    return entity_id
             if name not in self.added:
                 try:
                     src = await stream_source(self.hass, entity_id)
@@ -179,7 +195,7 @@ def camera_lives(hass: HomeAssistant, builtin: bool = False) -> CameraLives:
 
 
 async def async_setup(hass: HomeAssistant) -> None:
-    hass.data[KEY] = {False: CameraLives(hass), True: CameraLives(hass, Go2rtc(hass, builtin=True))}
+    hass.data[KEY] = {False: CameraLives(hass), True: CameraLives(hass, Go2rtc(hass, builtin=True), share=True)}
     websocket_api.async_register_command(hass, ws_camera_live)
     hass.http.register_view(LiveMP4View())
 
@@ -215,7 +231,8 @@ class LiveMP4View(HomeAssistantView):
         hass = request.app[KEY_HASS]
         name = request.query.get("src", "")
         lives = camera_lives(hass, builtin=True)
-        if not name.startswith(PREFIX) or name not in lives.added or (found := builtin_go2rtc(hass)) is None:
+        ours = name.startswith(PREFIX) and name in lives.added
+        if not (ours or name in lives.shared) or (found := builtin_go2rtc(hass)) is None:
             return web.Response(status=HTTPStatus.NOT_FOUND)
         url, session = found
         # Kept as watched while the video flows, even if the screen's websocket blinks.

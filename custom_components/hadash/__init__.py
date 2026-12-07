@@ -49,6 +49,7 @@ from .ears import async_register as async_register_ears
 from .firetv import TvStore
 from .layout import LayoutStore
 from .news import async_register as async_register_news
+from .radar import async_register as async_register_radar
 from .pages import FreshPageView
 from .hand_model import async_setup_hand_model
 from .license import ProManager
@@ -111,6 +112,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await hass.data[TVS].async_load()
     # News cards: feeds read here, with small copies of their pictures.
     async_register_news(hass)
+    async_register_radar(hass)
     # Talk to the wall: Assist sentences that name a wall screen ("show the front door on the kitchen tablet").
     async_register_voice(hass)
     hass.data[SATELLITES] = Satellites(hass)

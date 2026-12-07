@@ -1,0 +1,174 @@
+"""Studio Helper at the wall, child-proof: the wall never decides who is an administrator.
+
+Everything asked at a wall tablet waits for a yes. The yes comes from an administrator's phone: a notification
+from the Home Assistant app with Approve and No. Home Assistant tells us which user's phone pressed the button
+(the phone's own sign-in), so only an administrator's phone can say yes. Approve in Dashboard Studio still works.
+
+The wall tile (the "changes" card) shows what waits and what changed today, in plain sentences, and can ask the
+phones again. It cannot approve or undo anything.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import logging
+import time
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.util import dt as dt_util
+from homeassistant.util import slugify
+
+from .helper import HELPER, Actor, HelperProblem, HelperStore
+
+_LOGGER = logging.getLogger(__name__)
+
+YES = "HADASH_HELPER_YES_"
+NO = "HADASH_HELPER_NO_"
+ASK_AGAIN_SECONDS = 60
+TODAY_MAX = 6
+
+
+async def admin_phones(hass: HomeAssistant) -> list[tuple[str, str]]:
+    """(user id, notify service) of every phone with the Home Assistant app signed in as an administrator."""
+    out: list[tuple[str, str]] = []
+    for entry in hass.config_entries.async_entries("mobile_app"):
+        user_id, name = entry.data.get("user_id"), entry.data.get("device_name")
+        if not user_id or not name:
+            continue
+        user = await hass.auth.async_get_user(user_id)
+        service = f"mobile_app_{slugify(name)}"
+        if user is not None and user.is_active and user.is_admin and hass.services.has_service("notify", service):
+            out.append((user_id, service))
+    return out
+
+
+async def async_ask_phones(hass: HomeAssistant, proposal: dict[str, Any]) -> int:
+    """Sends the proposal to the administrators' phones with Approve and No. Returns how many phones."""
+    phones = await admin_phones(hass)
+    where = proposal.get("wall")
+    who = proposal.get("by")
+    asked = f"{who} asked at {where}" if who and where else f"Asked at {where}" if where else "Studio Helper asks"
+    for _user, service in phones:
+        try:
+            await hass.services.async_call(
+                "notify",
+                service,
+                {
+                    "title": "Studio Helper waits for your yes",
+                    "message": f"{asked}: {proposal['summary']}",
+                    "data": {
+                        "tag": f"studio_helper_{proposal['id']}",
+                        "actions": [
+                            {"action": f"{YES}{proposal['id']}", "title": "Approve"},
+                            {"action": f"{NO}{proposal['id']}", "title": "No"},
+                        ],
+                    },
+                },
+                blocking=False,
+            )
+        except Exception:  # noqa: BLE001 - one phone that fails must not stop the others
+            _LOGGER.warning("Studio Helper could not reach %s", service)
+    proposal["phoned"] = time.time()
+    proposal["phones"] = len(phones)
+    return len(phones)
+
+
+async def _clear_phones(hass: HomeAssistant, proposal_id: str) -> None:
+    for _user, service in await admin_phones(hass):
+        try:
+            await hass.services.async_call(
+                "notify", service, {"message": "clear_notification", "data": {"tag": f"studio_helper_{proposal_id}"}},
+                blocking=False,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@callback
+def async_start_phone(hass: HomeAssistant, store: HelperStore) -> Callable[[], None]:
+    """Listens for Approve and No pressed on a phone."""
+
+    async def pressed(event: Event) -> None:
+        action = str(event.data.get("action") or "")
+        if not action.startswith((YES, NO)):
+            return
+        proposal_id = action[len(YES):] if action.startswith(YES) else action[len(NO):]
+        user = await hass.auth.async_get_user(event.context.user_id) if event.context.user_id else None
+        if user is None or not user.is_admin:
+            _LOGGER.warning("Studio Helper: a phone that is not an administrator's answered a proposal; ignored")
+            return
+        if action.startswith(NO):
+            store.dismiss(proposal_id)
+        else:
+            try:
+                await store.async_apply(proposal_id, Actor(user.name, True, None), approved=True)
+            except HelperProblem as err:
+                from homeassistant.components import persistent_notification
+
+                persistent_notification.async_create(
+                    hass, f"Studio Helper could not do it: {err}", title="Studio Helper", notification_id=f"studio_helper_{proposal_id}"
+                )
+        await _clear_phones(hass, proposal_id)
+
+    return hass.bus.async_listen("mobile_app_notification_action", pressed)
+
+
+# ---------- The wall tile ----------
+
+
+def wall_view(store: HelperStore) -> dict[str, Any]:
+    """Plain sentences only: what waits for a yes, and what changed today. No ids that could undo anything."""
+    data = store.public()
+    today = dt_util.now().date()
+    changes = []
+    for c in data["changes"]:
+        at = dt_util.parse_datetime(c.get("at") or "")
+        if at and dt_util.as_local(at).date() == today and not c.get("undone"):
+            changes.append({"summary": c["summary"], "at": c["at"], "kind": c.get("kind"), "op": c.get("op")})
+    pending = [
+        {"id": p["id"], "summary": p["summary"], "at": p["at"], "from": p.get("from"), "morning": p.get("morning", False)}
+        for p in data["pending"] if p["needs_approval"]
+    ]
+    return {"pending": pending, "today": changes[:TODAY_MAX]}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/wall/subscribe"})
+@callback
+def ws_wall_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    store: HelperStore | None = hass.data.get(HELPER)
+    if store is None:
+        connection.send_error(msg["id"], "not_ready", "Studio Helper is not ready")
+        return
+
+    @callback
+    def forward(_data: dict[str, Any]) -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], wall_view(store)))
+
+    connection.subscriptions[msg["id"]] = store.async_listen(forward)
+    connection.send_result(msg["id"])
+    forward({})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/wall/ask", vol.Required("proposal"): str})
+@websocket_api.async_response
+async def ws_wall_ask(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ask the administrators' phones (again). Anyone at the wall may ask; only a phone can say yes."""
+    store: HelperStore = hass.data[HELPER]
+    proposal = next((p for p in store._live_proposals() if p["id"] == msg["proposal"] and p["needs_approval"]), None)
+    if proposal is None:
+        connection.send_error(msg["id"], "not_found", "That is no longer waiting")
+        return
+    if time.time() - proposal.get("phoned", 0) < ASK_AGAIN_SECONDS:
+        connection.send_result(msg["id"], {"phones": proposal.get("phones", 0), "again": False})
+        return
+    phones = await async_ask_phones(hass, proposal)
+    connection.send_result(msg["id"], {"phones": phones, "again": True})
+
+
+def async_register(hass: HomeAssistant) -> None:
+    websocket_api.async_register_command(hass, ws_wall_subscribe)
+    websocket_api.async_register_command(hass, ws_wall_ask)

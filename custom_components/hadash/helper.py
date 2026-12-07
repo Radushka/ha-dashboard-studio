@@ -94,8 +94,9 @@ PROMPT = """You are also Studio Helper. You help the person set up and fix their
 WALL_PROMPT = """At this wall tablet you are also Studio Helper, for small things by voice: explain why something
 happened (home_explain), and make new automations or scenes (home_propose_automation, home_propose_scene). Find
 real entity ids first. Say the proposal's summary in one short sentence and ask "Shall I do it?". When the result
-says it was sent for approval, say only that an administrator can approve it in Dashboard Studio. Only call home_apply
-after a clear yes. Keep every answer to one or two short sentences."""
+says it was sent for a yes, say only that it waits for a yes from an administrator's phone. Never call home_apply
+here: at a wall tablet, only an administrator's phone or Dashboard Studio approves. Keep every answer to one or two
+short sentences."""
 
 # What an automation from the helper may never do (it may still lock a door or close a garage door).
 NEVER_SERVICES = {
@@ -258,8 +259,6 @@ HELPER_TYPES: dict[str, str] = {
     "counter": "counter",
     "schedule": "weekly schedule",
 }
-# On a wall tablet, a voice yes is enough only for a small new thing: it may only switch these.
-SMALL_DOMAINS = {"light", "switch", "fan", "media_player", "input_boolean", "scene", "remote", "notify"}
 WALL_PROPOSAL_HOURS = 24
 
 
@@ -328,18 +327,6 @@ def _what_differs(old: dict[str, Any] | None, new: dict[str, Any] | None) -> lis
         if word not in out:
             out.append(word)
     return out
-
-
-def _is_small(hass: HomeAssistant, kind: str, config: dict[str, Any]) -> bool:
-    if kind == "scene":
-        return all(e.split(".", 1)[0] in SMALL_DOMAINS for e in (config.get("entities") or {}))
-    for name, call in service_calls(_actions_of(config)):
-        if name.split(".", 1)[0] not in SMALL_DOMAINS:
-            return False
-        ids, wide = _call_targets(call)
-        if wide or any(i.split(".", 1)[0] not in SMALL_DOMAINS for i in ids):
-            return False
-    return True
 
 
 def check_scene(hass: HomeAssistant, scene: dict[str, Any]) -> list[str]:
@@ -577,7 +564,7 @@ class HelperStore:
             raise HelperProblem("Add summary: one plain sentence for the person about what the home will do, then propose again.")
         if op != "remove" and kind != "rooms" and not isinstance(config, dict):
             raise HelperProblem(f"Add the whole {KINDS.get(kind, {}).get('word', kind)} setup, then propose again.")
-        if actor.wall and not actor.admin and op != "new":
+        if actor.wall and op != "new":
             raise HelperProblem("At a wall tablet, Studio Helper only makes new things. Changing or removing is for the studio.")
         target_id = old = None
         ids: list[str] = []
@@ -638,7 +625,9 @@ class HelperStore:
                 except vol.Invalid as err:
                     raise HelperProblem(f"Home Assistant does not accept this scene: {err}") from err
         differs = _what_differs(old, new) if op == "edit" else []
-        needs_approval = bool(actor.wall and not (actor.admin and op == "new" and _is_small(self.hass, kind, new or {})))
+        # At a wall tablet, everything waits for an administrator's phone (or the studio): the wall never guesses
+        # who is in front of it.
+        needs_approval = bool(actor.wall)
         return self._remember(actor, summary, kind, op, new, target_id, old, names_of(self.hass, ids), differs, needs_approval)
 
     async def _propose_helper(
@@ -701,10 +690,13 @@ class HelperStore:
             persistent_notification.async_create(
                 self.hass,
                 f"{actor.name or 'Someone'} asked at {actor.wall}: {summary}\n\n"
-                "Approve it in Dashboard Studio: Ask, then Changes.",
+                "Approve it on your phone, or in Dashboard Studio: Ask, then Changes.",
                 title="Studio Helper waits for your yes",
                 notification_id=f"studio_helper_{pid}",
             )
+            from .helper_phone import async_ask_phones
+
+            self.hass.async_create_task(async_ask_phones(self.hass, self.proposals[pid]))
         self._save()
         return self.proposals[pid]
 
@@ -873,8 +865,8 @@ class HelperStore:
         if not approved:
             if actor is None or (proposal["needs_approval"] and not actor.admin) or (proposal["needs_approval"] and actor.wall):
                 raise HelperProblem(
-                    "This one waits for an administrator's yes in Dashboard Studio (Ask, then Changes), and Home Assistant shows "
-                    "a notification for it. Tell the person that, in one short sentence."
+                    "This one waits for an administrator's yes on their phone or in Dashboard Studio. Tell the person "
+                    "that, in one short sentence."
                 )
             before = proposal.get("turns")
             now_turns = self._chat_turns()
@@ -1225,7 +1217,8 @@ def _proposed(store: HelperStore, p: dict[str, Any]) -> dict[str, Any]:
         out["also_changes"] = p["differs"]
         out["tell"] = "Name each part in also_changes that the person did not ask to change, before asking for a yes."
     if p["needs_approval"]:
-        out["status"] = "sent to Dashboard Studio for an administrator to approve; nothing changes until then"
+        out["status"] = ("sent to the administrators' phones and to Dashboard Studio for a yes; nothing changes until "
+                         "an administrator approves it")
     else:
         out["status"] = "waiting for the person's yes"
     left = store.free_left()
@@ -1407,9 +1400,14 @@ async def async_setup_helper(hass: HomeAssistant) -> None:
     from .helper_morning import async_start_morning
 
     stop_morning = async_start_morning(hass, store)
+    from . import helper_phone
+
+    helper_phone.async_register(hass)
+    stop_phone = helper_phone.async_start_phone(hass, store)
 
     def stop_all(_e: Event) -> None:
         stop()
         stop_morning()
+        stop_phone()
 
     hass.bus.async_listen_once("homeassistant_stop", stop_all)
