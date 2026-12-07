@@ -495,6 +495,10 @@ async def ws_run(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     if satellite is None or not satellite.available:
         connection.send_error(msg["id"], "not_found", "This tablet is not a satellite")
         return
+    from .ears import EARS  # noqa: PLC0415
+
+    if (ears := hass.data.get(EARS)) is not None:
+        ears.own_talk(tablet.id)
     if "person" in msg:
         tablet.person, tablet.person_at = msg["person"], time.monotonic()
 

@@ -22,7 +22,7 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
@@ -44,6 +44,8 @@ class StudioTvs:
         self._store: Store[dict[str, Any]] = Store(hass, 1, STORAGE_KEY)
         self.tvs: dict[str, dict[str, Any]] = {}
         self._links: dict[str, dict[int, Callable[[dict[str, Any]], None]]] = {}
+        # Each connected Apple TV's websocket, for the talk typed or dictated on it (Ask): its screen commands go there.
+        self._connections: dict[str, int] = {}
         self._next = 0
 
     async def async_load(self) -> None:
@@ -55,7 +57,7 @@ class StudioTvs:
 
     @callback
     def hello(self, tv_id: str, name: str, model: str, send: Callable[[dict[str, Any]], None], kind: str = "appletv",
-              screen: str | None = None, address: str = "") -> Callable[[], None]:
+              screen: str | None = None, address: str = "", connection: int = 0) -> Callable[[], None]:
         tv = self.tvs.setdefault(tv_id, {"screen": ""})
         tv["kind"] = kind
         if screen is not None:
@@ -78,11 +80,16 @@ class StudioTvs:
         self._next += 1
         link = self._next
         self._links.setdefault(tv_id, {})[link] = send
-        send({"screen": tv.get("screen", "")})
+        device = self._device(tv_id, tv) if kind == "appletv" else None
+        if connection:
+            self._connections[tv_id] = connection
+        send({"screen": tv.get("screen", ""), **({"device_id": device} if device else {})})
 
         @callback
         def leave() -> None:
             self._links.get(tv_id, {}).pop(link, None)
+            if not self._links.get(tv_id):
+                self._connections.pop(tv_id, None)
             if tv_id in self.tvs:
                 self.tvs[tv_id]["seen"] = time.time()
                 self._save()
@@ -107,6 +114,31 @@ class StudioTvs:
         for send in links:
             send(event)
         return bool(links)
+
+    def _device(self, tv_id: str, tv: dict[str, Any]) -> str | None:
+        """The Apple TV's device in Home Assistant: Assist runs with it when someone asks on the TV, so the
+        assistant knows which screen they look at (assistant.shown_screen)."""
+        entry = next(iter(self.hass.config_entries.async_entries(DOMAIN)), None)
+        if entry is None:
+            return None
+        area = tv.get("room") or None
+        device = dr.async_get(self.hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, tv_id)},
+            name="Studio TV",
+            manufacturer="Lukaps",
+            model="Studio TV on Apple TV",
+            suggested_area=(a.name if area and (a := ar.async_get(self.hass).async_get_area(area)) else None),
+        )
+        return device.id
+
+    def connection_of_device(self, device_id: str) -> int | None:
+        """The websocket of the connected Apple TV with this device."""
+        device = dr.async_get(self.hass).async_get(device_id)
+        if device is None:
+            return None
+        tv_id = next((i for d, i in device.identifiers if d == DOMAIN and i in self.tvs), None)
+        return self._connections.get(tv_id) if tv_id else None
 
     def connected(self, tv_id: str) -> bool:
         return bool(self._links.get(tv_id))
@@ -168,7 +200,7 @@ def ws_hello(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
 
     connection.send_result(msg["id"])
     connection.subscriptions[msg["id"]] = studio_tvs(hass).hello(msg["tv"], msg["name"], msg["model"], send, msg["kind"],
-                                                                  msg.get("screen"), msg["address"])
+                                                                  msg.get("screen"), msg["address"], id(connection))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/studiotv/list"})

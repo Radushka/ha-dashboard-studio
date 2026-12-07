@@ -1359,8 +1359,24 @@ def shown_screen(hass: HomeAssistant, device_id: str | None) -> tuple[str, int] 
     from .satellite import tablet_of
     from .voice import VOICE
 
+    from .ears import EARS
+    from .studio_tv import KEY as STUDIO_TVS
+
+    # Studio TV asked on the TV itself (Ask): the screen its page shows.
+    studio = hass.data.get(STUDIO_TVS)
+    if studio is not None and device_id and (asked := studio.connection_of_device(device_id)):
+        voice = hass.data.get(VOICE)
+        shown = next((w for w in reversed(list(voice.walls.values())) if w.connection == asked), None) if voice else None
+        return (shown.screen, asked) if shown else None
     tablet = tablet_of(hass, device_id)
-    if tablet is None or not tablet.connected or not tablet.connection:
+    if tablet is None:
+        return None
+    # The tablet heard the wake word for a TV that runs the talk itself (Studio TV): the TV's screen.
+    ears = hass.data.get(EARS)
+    talking = ears.talking_tv(tablet.id) if ears else None
+    if talking is not None and talking.connection:
+        return talking.screen, talking.connection
+    if not tablet.connected or not tablet.connection:
         return None
     voice = hass.data.get(VOICE)
     wall = next((w for w in reversed(list(voice.walls.values())) if w.connection == tablet.connection), None) if voice else None
@@ -1368,9 +1384,6 @@ def shown_screen(hass: HomeAssistant, device_id: str | None) -> tuple[str, int] 
         return wall.screen, tablet.connection
     # A TV that listens with a tablet also said which screen it shows (an older page may have lost the other way
     # after a Home Assistant restart).
-    from .ears import EARS
-
-    ears = hass.data.get(EARS)
     tv = next((tv for (c, _t), tv in ears.by_connection.items() if c == tablet.connection), None) if ears else None
     return (tv.screen, tablet.connection) if tv else None
 
@@ -1378,14 +1391,17 @@ def shown_screen(hass: HomeAssistant, device_id: str | None) -> tuple[str, int] 
 def _screen_prompt(hass: HomeAssistant, llm_context: llm.LLMContext) -> str | None:
     """The screen the person looks at while they talk, and for a TV, the tablet that hears for it."""
     from .ears import EARS
+    from .satellite import tablet_of
 
-    shown = shown_screen(hass, getattr(llm_context, "device_id", None))
+    device_id = getattr(llm_context, "device_id", None)
+    shown = shown_screen(hass, device_id)
     if shown is None:
         return None
     screen, connection = shown
     prompt = screen_prompt(hass, screen)
     ears = hass.data.get(EARS)
-    if ears is not None:
+    # Asked on Studio TV itself (typed or dictated with the remote): no tablet in between.
+    if ears is not None and tablet_of(hass, device_id) is not None:
         # A TV whose microphone is a tablet: say so, so the tablet's own screen is not mistaken for the TV's.
         heard_by = next((t for (c, t), tv in ears.by_connection.items() if c == connection and tv.visible), None)
         side = ears.tablets.get(heard_by) if heard_by else None

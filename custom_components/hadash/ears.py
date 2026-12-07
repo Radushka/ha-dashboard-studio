@@ -57,6 +57,8 @@ class TvSide:
     send: Send
     # Studio TV on an Apple TV says its own address ("ip:…"); "" for a dashboard page (a Fire TV, a browser).
     appletv: str = ""
+    # The TV's websocket: the screen commands of its talk (open Cameras, close) go there (assistant.shown_screen).
+    connection: int = 0
 
 
 class Ears:
@@ -69,6 +71,8 @@ class Ears:
         self.open: dict[str, TvSide] = {}
         # Each TV page by its connection and tablet, so its later commands find it.
         self.by_connection: dict[tuple[int, str], TvSide] = {}
+        # The TV each tablet's last wake word went to: that talk's screen commands are for the TV's screen.
+        self.talking: dict[str, TvSide] = {}
         # What each tablet was last told to watch for, so a Fire TV going on or off tells it only once.
         self.eyes_sent: dict[str, dict[str, Any] | None] = {}
 
@@ -212,10 +216,28 @@ class Ears:
     def wake(self, tablet: str, level: float | None, word: str) -> TvSide | None:
         tv = self.tv_for(tablet)
         if tv is None or tablet not in self.tablets:
+            self.talking.pop(tablet, None)
             return None
         self.open[tablet] = tv
-        tv.send({"action": "wake", "level": level, "word": word})
+        self.talking[tablet] = tv
+        # The tablet's device: a TV that runs Assist itself (Studio TV) passes it, so the talk is known as this one.
+        satellites = self.hass.data.get(SATELLITES)
+        found = satellites.tablets.get(tablet) if satellites else None
+        device = satellites.device_id(found) if found else None
+        tv.send({"action": "wake", "level": level, "word": word, **({"device_id": device} if device else {})})
         return tv
+
+    def talking_tv(self, tablet: str) -> TvSide | None:
+        """The TV that hears through this tablet now and took its last wake word, while it shows the dashboard."""
+        tv = self.talking.get(tablet)
+        if tv is None or tv not in self.tvs.get(tablet, []) or not tv.visible or self.tv_for(tablet) is not tv:
+            return None
+        return tv
+
+    @callback
+    def own_talk(self, tablet: str) -> None:
+        """The tablet talks for itself (a tap, or no TV ready): its commands are for its own screen again."""
+        self.talking.pop(tablet, None)
 
     @callback
     def audio(self, tablet: str, data: str) -> None:
@@ -323,7 +345,7 @@ def ws_tv(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: 
     def send(command: dict[str, Any]) -> None:
         connection.send_message(websocket_api.event_message(msg["id"], command))
 
-    tv = TvSide(msg["screen"], msg["name"].strip() or msg["screen"] or "TV", msg["visible"], send, msg["appletv"])
+    tv = TvSide(msg["screen"], msg["name"].strip() or msg["screen"] or "TV", msg["visible"], send, msg["appletv"], id(connection))
     ears.tvs.setdefault(tablet, []).append(tv)
     key = (id(connection), tablet)
     ears.by_connection[key] = tv
