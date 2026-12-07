@@ -8,7 +8,7 @@ Linking, safely:
    random key (32 bytes). Home Assistant keeps only a hash of the key. A code works for one family home and can be
    removed at any time.
 2. In your Studio, "Add a family home" takes the code. From then on your Home Assistant asks the shared home for a
-   short summary every few minutes, over the shared home's own address (Home Assistant Cloud, a domain or a VPN).
+   short summary every few minutes, over the shared home's own address (Home Assistant Link, a domain or a VPN).
 3. The key opens only this summary and a heart. It is not a Home Assistant login: it cannot see a device, a room, a
    camera or a name, and it cannot change anything. Wrong keys are counted, and an address that keeps trying is
    refused for an hour.

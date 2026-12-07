@@ -11,7 +11,7 @@
 What keeps it safe:
 - The code ends 5 minutes after it was made, works once, and the token is handed out once, only for the poll key
   (the code alone, which anyone in the room can read off the screen, never gets the token).
-- start and poll answer only on the home network (a private or loopback address, not through Home Assistant Cloud).
+- start and poll answer only on the home network (a private or loopback address, not through Home Assistant Link).
 - start: at most START_MAX codes per address in WINDOW seconds, and at most PENDING_MAX waiting at once.
   poll: at most POLL_MAX asks for one code. Wrong codes on the phone: WRONG_MAX in WINDOW closes the door to that
   address for WINDOW seconds.
@@ -185,7 +185,7 @@ def _ip(request: web.Request) -> str:
 
 
 def at_home(hass: HomeAssistant, request: web.Request) -> bool:
-    """Only a TV on the home network may ask for a code or its token (never through Home Assistant Cloud)."""
+    """Only a TV on the home network may ask for a code or its token (never through Home Assistant Link)."""
     try:
         local = is_local(ip_address(request.remote or ""))
     except ValueError:

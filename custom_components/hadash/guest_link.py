@@ -10,7 +10,7 @@ Home Assistant login and no app. What it can reach is decided here, never by the
 3. Only while guest mode is on. When guest mode ends, the link ends with it, and a new one is made next time.
 4. Only until its end time (12 hours, 1 day or 3 days after it was made).
 5. The key is 256 random bits. It sits after the "#" of the address, so it never goes to a server log or the
-   Home Assistant Cloud: the page sends it in a header. A wrong key counts against that address, and 10 wrong
+   Home Assistant Link: the page sends it in a header. A wrong key counts against that address, and 10 wrong
    keys in 10 minutes close the door to it for 10 minutes. Each link has a limit of commands per minute.
 """
 
@@ -274,7 +274,7 @@ def away_url(hass: HomeAssistant) -> str | None:
 
 
 def base_url(hass: HomeAssistant) -> str | None:
-    """Away from home first (Home Assistant Cloud or the house's own https address), else the home address:
+    """Away from home first (Home Assistant Link or the house's own https address), else the home address:
     a guest on the home Wi-Fi reaches that too."""
     found = away_url(hass)
     if found:

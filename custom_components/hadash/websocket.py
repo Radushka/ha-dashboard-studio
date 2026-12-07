@@ -368,7 +368,7 @@ def ws_version(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
 
 
 def secure_url(hass: HomeAssistant) -> str | None:
-    """This Home Assistant's https address away from home: its own external one, else Home Assistant Cloud's."""
+    """This Home Assistant's https address away from home: its own external one, else Home Assistant Link's."""
     try:
         return get_url(hass, allow_internal=False, allow_ip=False, require_ssl=True, require_standard_port=True, allow_cloud=True)
     except NoURLAvailableError:

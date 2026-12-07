@@ -172,7 +172,7 @@ class Sender:
         )
 
     def address(self) -> str:
-        """The full webhook address: the Home Assistant Cloud or external one when there is one, so it works anywhere."""
+        """The full webhook address: the Home Assistant Link or external one when there is one, so it works anywhere."""
         for kwargs in ({"prefer_external": True, "allow_cloud": True}, {"allow_external": False}):
             try:
                 base = get_url(self.hass, **kwargs)
