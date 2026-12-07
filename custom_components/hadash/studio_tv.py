@@ -55,7 +55,7 @@ class StudioTvs:
 
     @callback
     def hello(self, tv_id: str, name: str, model: str, send: Callable[[dict[str, Any]], None], kind: str = "appletv",
-              screen: str | None = None) -> Callable[[], None]:
+              screen: str | None = None, address: str = "") -> Callable[[], None]:
         tv = self.tvs.setdefault(tv_id, {"screen": ""})
         tv["kind"] = kind
         if screen is not None:
@@ -66,6 +66,13 @@ class StudioTvs:
         tv["model"] = model or tv.get("model") or default
         if "room" not in tv:
             tv["room"] = room_of(self.hass, tv["name"]) or ""
+        if not tv["room"] and kind == "appletv" and address:
+            # tvOS names every Apple TV "Apple TV": its room comes from Home Assistant's Apple TV player at its address.
+            from .ears import entity_area  # noqa: PLC0415
+            from .media_move import apple_tv_at  # noqa: PLC0415
+
+            atv = apple_tv_at(self.hass, address.removeprefix("ip:"))
+            tv["room"] = (entity_area(self.hass, atv) if atv else None) or ""
         tv["seen"] = time.time()
         self._save()
         self._next += 1
@@ -151,7 +158,7 @@ async def async_setup(hass: HomeAssistant) -> None:
 @websocket_api.websocket_command(
     {vol.Required("type"): "hadash/studiotv/hello", vol.Required("tv"): TV_ID, vol.Optional("name", default=""): NAME,
      vol.Optional("model", default=""): NAME, vol.Optional("kind", default="appletv"): vol.In(["appletv", "wall"]),
-     vol.Optional("screen"): vol.All(str, vol.Length(max=64))}
+     vol.Optional("screen"): vol.All(str, vol.Length(max=64)), vol.Optional("address", default=""): NAME}
 )
 @callback
 def ws_hello(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
@@ -161,7 +168,7 @@ def ws_hello(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
 
     connection.send_result(msg["id"])
     connection.subscriptions[msg["id"]] = studio_tvs(hass).hello(msg["tv"], msg["name"], msg["model"], send, msg["kind"],
-                                                                  msg.get("screen"))
+                                                                  msg.get("screen"), msg["address"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/studiotv/list"})

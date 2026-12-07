@@ -32,6 +32,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN, PRO, SATELLITES, TVS
 
@@ -54,6 +55,8 @@ class TvSide:
     name: str
     visible: bool
     send: Send
+    # Studio TV on an Apple TV says its own address ("ip:…"); "" for a dashboard page (a Fire TV, a browser).
+    appletv: str = ""
 
 
 class Ears:
@@ -74,10 +77,50 @@ class Ears:
         return self.hass.data[PRO].state()["plan"] != "free"
 
     def tv_for(self, tablet: str) -> TvSide | None:
-        """The TV this tablet listens for now: on a Pro plan, while that TV shows the dashboard."""
+        """The TV this tablet listens for now: on a Pro plan, while that TV shows the dashboard.
+
+        Two TVs may show the same screen (the Kitchen's Fire TV, and Studio TV on the Living Room's Apple TV picked
+        the same screen): the tablet stays with the TV in its own room. An Apple TV gets it only when it is in the
+        tablet's room, or, with the rooms unknown, when no other TV listens with that tablet."""
         if not self.pro:
             return None
-        return next((tv for tv in reversed(self.tvs.get(tablet, [])) if tv.visible), None)
+        sides = list(reversed(self.tvs.get(tablet, [])))
+        here = self.tablet_room(tablet)
+
+        def fits(tv: TvSide) -> bool:
+            if not tv.appletv:
+                return True
+            room = self.room_of_tv(tv)
+            if here and room:
+                return room == here
+            return not any(t is not tv for t in sides) and not self.firetv_of(tv.screen)
+
+        ready = [tv for tv in sides if tv.visible and fits(tv)]
+        if here:
+            if same := next((tv for tv in ready if self.room_of_tv(tv) == here), None):
+                return same
+        return ready[0] if ready else None
+
+    def tablet_room(self, tablet: str) -> str | None:
+        """The tablet's area: its device's in Home Assistant, else the room its name points to."""
+        from .satellite import room_of  # noqa: PLC0415
+
+        device = dr.async_get(self.hass).async_get_device(identifiers={(DOMAIN, tablet)})
+        if device is not None and device.area_id:
+            return device.area_id
+        side = self.tablets.get(tablet)
+        return room_of(self.hass, side.name) if side else None
+
+    def room_of_tv(self, tv: TvSide) -> str | None:
+        """The TV's area: its Apple TV player's (found by the address Studio TV gave), or its Fire TV's player's."""
+        entity_id: str | None = None
+        if tv.appletv:
+            from .media_move import apple_tv_at  # noqa: PLC0415
+
+            entity_id = apple_tv_at(self.hass, tv.appletv.removeprefix("ip:"))
+        elif host := self.firetv_of(tv.screen):
+            entity_id = next((s.entity_id for s in self.hass.states.async_all("media_player") if s.attributes.get("firetv_host") == host), None)
+        return entity_area(self.hass, entity_id) if entity_id else None
 
     def firetv_of(self, screen: str) -> str | None:
         """The Fire TV that shows this screen (set up with "Add a Fire TV"), by its address."""
@@ -124,7 +167,8 @@ class Ears:
         """The TV this tablet watches hands for now: its dashboard on the screen, or another app on its Fire TV."""
         if not self.pro:
             return None
-        sides = [t for t in reversed(self.tvs.get(tablet, [])) if self.hands_on(t.screen)]
+        # Studio TV has no hand gestures: only dashboard pages and Fire TVs.
+        sides = [t for t in reversed(self.tvs.get(tablet, [])) if not t.appletv and self.hands_on(t.screen)]
         tv = next((t for t in sides if t.visible), None)
         if tv is not None:
             return {"screen": tv.screen, "name": tv.name, "dashboard": True, "firetv": self.firetv_of(tv.screen)}
@@ -187,6 +231,17 @@ class Ears:
         self.open[tablet] = tv
         side.send({"action": "open"})
         return True
+
+
+def entity_area(hass: HomeAssistant, entity_id: str) -> str | None:
+    """The entity's area, else its device's."""
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is None:
+        return None
+    if entry.area_id:
+        return entry.area_id
+    device = dr.async_get(hass).async_get(entry.device_id) if entry.device_id else None
+    return device.area_id if device else None
 
 
 @callback
@@ -255,6 +310,7 @@ def ws_tablet(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
         vol.Optional("screen", default=""): str,
         vol.Optional("name", default=""): vol.All(str, vol.Length(max=60)),
         vol.Optional("visible", default=True): bool,
+        vol.Optional("appletv", default=""): vol.All(str, vol.Length(max=60)),
     }
 )
 @callback
@@ -267,7 +323,7 @@ def ws_tv(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: 
     def send(command: dict[str, Any]) -> None:
         connection.send_message(websocket_api.event_message(msg["id"], command))
 
-    tv = TvSide(msg["screen"], msg["name"].strip() or msg["screen"] or "TV", msg["visible"], send)
+    tv = TvSide(msg["screen"], msg["name"].strip() or msg["screen"] or "TV", msg["visible"], send, msg["appletv"])
     ears.tvs.setdefault(tablet, []).append(tv)
     key = (id(connection), tablet)
     ears.by_connection[key] = tv
