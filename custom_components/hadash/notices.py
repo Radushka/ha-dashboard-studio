@@ -101,6 +101,7 @@ class Notices:
         self._shown: dict[str, dict[str, Any]] = {}
         self._listeners: list[Any] = []
         self._unsubs: list[Any] = []
+        self._timers: dict[str, Any] = {}
         self._started = time.time()
 
     async def async_load(self) -> None:
@@ -242,6 +243,22 @@ class Notices:
         for u in self._unsubs:
             u()
         self._unsubs = []
+        for cancel in self._timers.values():
+            cancel()
+        self._timers = {}
+
+    def _later(self, name: str, delay: float, job: Any) -> None:
+        """Run [job] on Home Assistant's loop after [delay] seconds (a plain lambda would run on a worker thread)."""
+
+        @callback
+        def run(_now: datetime) -> None:
+            self._timers.pop(name, None)
+            job()
+
+        old = self._timers.pop(name, None)
+        if old is not None:
+            old()
+        self._timers[name] = async_call_later(self.hass, delay, run)
 
     @callback
     def _watch_appliance(self, s: State) -> None:
@@ -428,7 +445,7 @@ class Notices:
         contest = self._contests.get(key)
         if contest is None:
             contest = self._contests[key] = []
-            async_call_later(self.hass, CONTEST_S, lambda _now: self._decide(key))
+            self._later(f"decide:{key}", CONTEST_S, lambda: self._decide(key))
         contest.append((score, fut))
         return await fut
 
@@ -451,7 +468,7 @@ class Notices:
             shown = time.time()
             notice["_heard"] = False
             self._shown[key] = notice
-            async_call_later(self.hass, JUDGE_S, lambda _now: self._judge(notice, before, shown))
+            self._later(f"judge:{key}", JUDGE_S, lambda: self._judge(notice, before, shown))
 
     def heard(self, key: str) -> None:
         """Someone touched the line: it was useful."""

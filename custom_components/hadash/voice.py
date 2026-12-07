@@ -191,12 +191,16 @@ def async_register(hass: HomeAssistant) -> None:
             from .assistant import tv_control
             from .room_sound import level_of, text
 
-            level = None
+            level, action = None, kind
             if kind == "volume":
-                level = level_of(slot(result, "level"))
+                said = slot(result, "level")
+                level = level_of(said)
                 if level is None:
-                    return text("level", user_input.language)
-            data = await tv_control(hass, getattr(user_input, "device_id", None), kind, None, None, level)
+                    # "turn the volume down" also fits "turn the volume {level}": a step, not a level.
+                    action = {"up": "louder", "down": "quieter"}.get(str(said or "").casefold().strip(" .!?"), "")
+                    if not action:
+                        return text("level", user_input.language)
+            data = await tv_control(hass, getattr(user_input, "device_id", None), action, None, None, level)
             if "error" not in data:
                 return data.get("result") or "Done."
             return text("nothing", user_input.language) if "tvs" in data or "There is no TV" in data["error"] else data["error"]

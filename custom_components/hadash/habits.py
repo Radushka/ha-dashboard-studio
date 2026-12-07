@@ -373,6 +373,7 @@ class Habits:
         self.last_run: dict[str, Any] | None = None
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
         self._unsubs: list[Any] = []
+        self._timers: dict[int, Any] = {}
         self._after_unsub: Any = None
         self._ours: set[str] = set()
         self._waiting: set[str] = set()
@@ -771,6 +772,9 @@ class Habits:
         for u in self._unsubs:
             u()
         self._unsubs = []
+        for cancel in self._timers.values():
+            cancel()
+        self._timers = {}
         if self._after_unsub:
             self._after_unsub()
             self._after_unsub = None
@@ -852,7 +856,7 @@ class Habits:
                     self._waiting.discard(h["id"])
                     self.hass.async_create_task(self.run(h, waited + 5 * 60))
 
-                async_call_later(self.hass, 5 * 60, again)
+                self._later(5 * 60, again)
                 return
         if not todo:
             return
@@ -880,6 +884,17 @@ class Habits:
         self._save()
         self._watch_fix(h, before)
         self._tell()
+
+    def _later(self, delay: float, job: Any) -> None:
+        """async_call_later that ends when Home Assistant stops."""
+        key = id(job)
+
+        @callback
+        def run(now: Any) -> None:
+            self._timers.pop(key, None)
+            job(now)
+
+        self._timers[key] = async_call_later(self.hass, delay, run)
 
     def _watch_fix(self, h: dict[str, Any], before: dict[str, dict[str, Any]]) -> None:
         """For 10 minutes: if a person puts it back the way it was, the habit was wrong today."""
@@ -920,7 +935,7 @@ class Habits:
                 self._save()
             stop()
 
-        async_call_later(self.hass, WATCH_FIX_S, ended)
+        self._later(WATCH_FIX_S, ended)
 
     def _watch_after(self) -> None:
         if self._after_unsub:
