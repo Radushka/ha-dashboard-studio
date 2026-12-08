@@ -239,18 +239,51 @@ def wall_card_ok(card: dict[str, Any]) -> bool:
     return "current" not in card or card["current"] is False
 
 
+def wall_tap_ok(tap: Any) -> bool:
+    """A "When tapped" a wall may set (Radu, 2026-12-08): a room's page, another screen, or nothing. Never a device
+    or an action: those are set in the studio by an administrator."""
+    if not isinstance(tap, dict):
+        return False
+    kind = tap.get("do")
+    if kind == "nothing":
+        return set(tap) == {"do"}
+    if kind == "room":
+        return set(tap) == {"do", "area"} and isinstance(tap["area"], str) and 0 < len(tap["area"]) <= 80
+    if kind == "screen":
+        return set(tap) == {"do", "screen"} and isinstance(tap["screen"], str) and 0 < len(tap["screen"]) <= 80
+    return False
+
+
+def _tap_of(card: dict[str, Any]) -> Any:
+    actions = card.get("actions")
+    return actions.get("tap") if isinstance(actions, dict) else None
+
+
 def same_cards(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
     """True when "after" holds the cards of "before" (in any order) with only their place, size and "off" changed,
     plus any new cards a wall may add (wall_card_ok). Anything else, such as a removed card, another entity or a
     changed setting, is refused."""
     def plain(card: dict[str, Any]) -> str:
-        return json.dumps({k: v for k, v in card.items() if k not in WALL_CARD_KEYS}, sort_keys=True)
+        out = {k: v for k, v in card.items() if k not in WALL_CARD_KEYS}
+        # "When tapped" may change on the wall too; it is checked on its own below.
+        if isinstance(out.get("actions"), dict):
+            rest = {k: v for k, v in out["actions"].items() if k != "tap"}
+            out.pop("actions")
+            if rest:
+                out["actions"] = rest
+        return json.dumps(out, sort_keys=True)
 
-    left = [plain(c) for c in before]
+    # Cards pair up by everything but place, size, "off" and tap. A changed tap must be one a wall may set
+    # (wall_tap_ok) or none; a studio tap such as a toggle may stay on its own card but never move to another.
+    left = [(plain(c), _tap_of(c)) for c in before]
     for c in after:
-        p = plain(c)
-        if p in left:
-            left.remove(p)
+        p, tap = plain(c), _tap_of(c)
+        same = [i for i, (q, _) in enumerate(left) if q == p]
+        if same:
+            i = next((i for i in same if left[i][1] == tap), same[0])
+            if left[i][1] != tap and tap is not None and not wall_tap_ok(tap):
+                return False
+            left.pop(i)
         elif not wall_card_ok(c):
             return False
     if left or len(after) > len(before) + 20:

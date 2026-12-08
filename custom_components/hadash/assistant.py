@@ -182,6 +182,12 @@ Colors are "#rrggbb".
 Side menu: layout.menu is a list of {type, entity, label, name}. type is climate (entity), media (entity),
 weather (entity, a weather.* entity), status, shades, family, scenes, voice, video (all videos of the Videos cards), news (all stories of the News cards), checkup or cameras
 (every camera on one page; entities limits it to those camera.* entities). menuSide: "left" or "right".
+What a tap does: any card can have actions {tap, hold, double}, each {do, ...}: toggle, run or open {entity},
+screen {screen: a screen id, or "main"}, service {service: "light.turn_on", entity}, room {area}, or (tap only)
+nothing. "tap" is "When tapped": it runs instead of opening the card's full view (for example
+{"tap": {"do": "room", "area": "Kitchen"}} opens the kitchen's room page). Buttons and sliders on the card keep
+their own action. Leave tap out to keep our full view.
+
 Header: headerEntity (usually an outdoor temperature) and header {hidden, align "split"|"left"|"center"}.
 
 House look (in the main layout, screen ""): theme.look and theme.lookOption.
@@ -331,6 +337,32 @@ def _int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+ACTION_GESTURES = ("tap", "hold", "double")
+ACTION_KINDS = {"toggle": "entity", "run": "entity", "open": "entity", "screen": "screen", "service": "service", "room": "area", "nothing": None}
+
+
+def _action_problems(actions: Any, known: Any, area_names: Any, areas: dict[str, str]) -> list[str]:
+    """actions {tap, hold, double}: each one {do, ...}. "tap" runs instead of opening the card's full view."""
+    if not isinstance(actions, dict) or not set(actions) <= set(ACTION_GESTURES):
+        return ["actions must be an object with tap, hold or double."]
+    out = []
+    for g, a in actions.items():
+        if not isinstance(a, dict) or a.get("do") not in ACTION_KINDS:
+            out.append(f"actions.{g}.do must be one of: {', '.join(ACTION_KINDS)}.")
+            continue
+        if a["do"] == "nothing" and g != "tap":
+            out.append(f"actions.{g}: nothing is only for tap. Leave {g} out instead.")
+        need = ACTION_KINDS[a["do"]]
+        value = a.get(need) if need else None
+        if need == "entity" and not known(value):
+            out.append(f"actions.{g}.entity {value!r} does not exist. Find one with dashboard_find_devices.")
+        elif need == "area" and (not isinstance(value, str) or value.lower() not in area_names):
+            out.append(f"actions.{g}.area {value!r} does not exist. Areas: {', '.join(sorted(areas.values()))}.")
+        elif need in ("screen", "service") and (not isinstance(value, str) or not value):
+            out.append(f"actions.{g}.{need} is missing.")
+    return out
+
+
 def check_layout(hass: HomeAssistant, layout: Any, main: bool, own_look: bool = False) -> tuple[list[str], list[str]]:
     """Problems that block the save, and warnings that do not. Written for the assistant to act on."""
     errors: list[str] = []
@@ -397,6 +429,8 @@ def check_layout(hass: HomeAssistant, layout: Any, main: bool, own_look: bool = 
         if kind == "room":
             if not isinstance(w.get("area"), str) or w["area"].lower() not in area_names:
                 errors.append(f"{where}: area {w.get('area')!r} does not exist. Areas: {', '.join(sorted(areas.values()))}.")
+        if "actions" in w:
+            errors.extend(f"{where}: {p}" for p in _action_problems(w["actions"], known, area_names, areas))
         for key in ("entities", "scenes", "exclude"):
             ids = w.get(key)
             if ids is None:
