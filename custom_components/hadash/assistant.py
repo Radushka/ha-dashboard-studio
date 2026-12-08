@@ -107,8 +107,8 @@ Rules:
    Colorful: Glass, Bold and Pill. Playful: Neon, Lucky 8 and Panel.
    Then name the one look you would try here and why, in a few words (the time of day, the room), and offer
    to put it on. Give a look's options only when the user asks about that one look.
-10. Charts by voice ("show me the kitchen temperature this week", "chart inside against outside", "add the
-   heating under it"): put a graph card on the screen the person looks at, with a big size (w 6 to 8, h 4 or
+10. Charts by voice: "show me..." opens the chart with dashboard_show_chart (see the chart rules below). When they
+   say keep it, or ask to add a chart ("add the heating under it" to a card that is there): put a graph card on the screen the person looks at, with a big size (w 6 to 8, h 4 or
    more, or w 12 in a one-row screen), or change the graph card that is there when they say the chart or it.
    Map their words to chart settings: this week = hours 168, today or last 24 hours = 24, this month = 720;
    against or next to = also; minus, warmer than or the difference = combine "difference"; total or together =
@@ -116,7 +116,7 @@ Rules:
    group, with hours 2160 or 8760 for months; coldest or lowest = pick "low", warmest or highest = pick "high"; progress toward
    a goal, batteries or "today against a normal day" = kind "rings" (goals when they name one); when in the day,
    which hours or around the clock = kind "clock". Ask only
-   when no sensor fits. Answer in one short sentence, such as: Here it is. Say keep it to keep it."""
+   when no sensor fits. The same words fit dashboard_show_chart's settings."""
 
 CARD_TYPES = """Card types. Every card has type, x, y, w, h (grid cells, starting at 1) and an optional name.
 With grid.auto true (the default), cards flow left to right in list order and wrap; x and y are then only an
@@ -1315,6 +1315,61 @@ class HistoryTool(llm.Tool):
         return _Tool._result(data, False)
 
 
+# ---------- Chart design mode: "show me..." opens a chart over the screen; "keep it" puts it on the screen
+
+SHOW_CHART_PROMPT = """Charts to look at ("show me the kitchen temperature this week", "chart inside against outside"):
+call dashboard_show_chart. The screen that asked opens the chart full size over the dashboard, and nothing on the
+dashboard changes. Follow-ups change that chart ("make it bars", "add outside", "last month"): call
+dashboard_show_chart again with all its settings and the change. Answer in one short sentence, such as: Here it is.
+Say keep it to put it on this screen. Only when the user then says keep it, add it or save it does the chart go on
+the dashboard: put a graph card with the same settings on the screen they look at (dashboard_save_screen), and say
+it is on this screen now. Saying "add a chart" or "put a chart on the screen" adds it straight away."""
+
+
+def show_chart(hass: HomeAssistant, args: dict[str, Any]) -> dict[str, Any]:
+    """Checks a chart to show over the screen, the same way as a graph card. Changes nothing."""
+    entity = str(args.get("entity") or "")
+    if hass.states.get(entity) is None:
+        return {"error": f"{entity!r} does not exist. Name a real sensor."}
+    card: dict[str, Any] = {"type": "graph", "entity": entity, "hours": args.get("hours", 24)}
+    if args.get("name"):
+        card["name"] = str(args["name"])
+    if isinstance(args.get("chart"), dict) and args["chart"]:
+        card["chart"] = args["chart"]
+    problems = check_chart(card, lambda e: hass.states.get(str(e)) is not None)
+    if problems:
+        return {"error": " ".join(problems)}
+    return {"chart_card": card, "next": "The screen shows this chart now. The dashboard is unchanged until they say keep it."}
+
+
+class ShowChartTool(llm.Tool):
+    """Shows a chart over the screen that asked (chart design mode). Read only, so every person may use it."""
+
+    name = "dashboard_show_chart"
+    description = (
+        "Show a chart full size over the screen the person talks to, without changing the dashboard. entity is the "
+        "main sensor, hours how far back (6, 24, 48, 168, 720, 2160 or 8760), name a short title, chart the Charts "
+        "tile settings (kind, also, lanes, combine, group, pick, goals, ghost, comfort, color, daily, future, marks)."
+    )
+    integration = DOMAIN
+    parameters = vol.Schema(
+        {
+            vol.Required("entity"): str,
+            vol.Optional("hours", default=24): vol.All(vol.Coerce(int), vol.Range(min=1, max=8760)),
+            vol.Optional("name"): str,
+            vol.Optional("chart"): dict,
+        }
+    )
+
+    def __init__(self) -> None:
+        if hasattr(llm, "ToolAnnotations"):
+            self.annotations = llm.ToolAnnotations(read_only=True, destructive=False, idempotent=True, open_world=False)
+
+    async def async_call(self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext) -> Any:
+        data = show_chart(hass, tool_input.tool_args)
+        return _Tool._result(data, "error" in data)
+
+
 # ---------- The day at a glance, by voice ("Anything I should know?"), the same answers as the Today card
 
 BRIEFING_PROMPT = (
@@ -2033,8 +2088,9 @@ class DashboardStudioAPI(llm.API):
 
     async def async_get_api_instance(self, llm_context: llm.LLMContext) -> llm.APIInstance:
         tools: list[llm.Tool] = [NewsTool(), WeatherTool(), ReadingsTool(), HistoryTool(), BriefingTool(),
-                                 VideosTool(), PlayVideoTool(), VideoControlTool(), TvControlTool(), OpenOnScreenTool()]
-        prompt = f"{NEWS_PROMPT}\n\n{WEATHER_PROMPT}\n\n{HISTORY_PROMPT}\n\n{BRIEFING_PROMPT}\n\n{VIDEO_PROMPT}\n\n{TV_PROMPT}\n\n{OPEN_PROMPT}"
+                                 VideosTool(), PlayVideoTool(), VideoControlTool(), TvControlTool(), OpenOnScreenTool(),
+                                 ShowChartTool()]
+        prompt = f"{SHOW_CHART_PROMPT}\n\n{NEWS_PROMPT}\n\n{WEATHER_PROMPT}\n\n{HISTORY_PROMPT}\n\n{BRIEFING_PROMPT}\n\n{VIDEO_PROMPT}\n\n{TV_PROMPT}\n\n{OPEN_PROMPT}"
         # Spotify by voice, only where Home Assistant has Spotify (spotify.py).
         from .spotify import spotify_players
 

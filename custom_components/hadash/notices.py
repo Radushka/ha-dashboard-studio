@@ -12,6 +12,8 @@ learning. Each minute it looks for things worth one sentence:
 7. power: cheaper power starts within the hour (power_clock.py), and the dishwasher, washer or dryer waits.
    Once a day.
 8. battery: a sensor's battery is low (15% or less). Once a week at most.
+9. wifi: a wall tablet's Wi-Fi signal was weak all day (satellite.py weak_all_day). Cameras and videos stall
+   there first, so the line says why. Once a week at most.
 
 Nothing is sent to phones and no screen talks by itself. When someone walks up to a screen, that screen asks here
 for the most useful notice (claim). When two screens see the person at the same moment, the one that sees them best
@@ -44,13 +46,13 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import STORAGE_VERSION
+from .const import DOMAIN, SATELLITES, STORAGE_VERSION
 
 _LOGGER = logging.getLogger(__name__)
 
 NOTICES = "hadash_notices"
 STORAGE_KEY = "hadash.notices"
-KINDS = ("door", "garage", "rain", "package", "done", "chirp", "power", "battery")
+KINDS = ("door", "garage", "rain", "package", "done", "chirp", "power", "battery", "wifi")
 # The order when several fit: safety first, then what needs hands soon, then the rest.
 RANK = {k: i for i, k in enumerate(KINDS)}
 CONTEST_S = 0.6
@@ -73,6 +75,7 @@ FINISHED = re.compile(r"^(off|idle|stop|stopped|standby|complete|completed|finis
 WET = re.compile(r"rain|pour|storm|lightning|hail", re.I)
 BATTERY_WORDS = re.compile(r"\s*(battery level|battery|batterie|batería|bateria|pile)\s*", re.I)
 PACKAGE_WORDS = re.compile(r"\s*(package|parcel|paket|colis|paquete)\s*(delivered|stranded|watch|waiting|detected)?\s*", re.I)
+WIFI_WORDS = re.compile(r"\s*(wi-?fi|wlan)\s*", re.I)
 SKIP_ID = re.compile(r"tablet|phone|iphone|ipad|fire_hd|watch|pixel|galaxy|macbook", re.I)
 
 
@@ -411,6 +414,19 @@ class Notices:
                 low.sort(key=lambda x: x[0])
                 week = now.isocalendar()
                 add("battery", f"battery:{week[0]}-{week[1]}", [x[1] for x in low])
+
+        # 9. A wall tablet with weak Wi-Fi all day, in the day, once a week.
+        if 9 <= now.hour < 21:
+            satellites = self.hass.data.get(SATELLITES)
+            registry = er.async_get(self.hass)
+            weak: list[dict[str, str]] = []
+            for tablet in list(satellites.tablets.values()) if satellites else []:
+                sensor = registry.async_get_entity_id("sensor", DOMAIN, f"{tablet.id}-wifi")
+                if sensor and tablet.connected and tablet.weak_all_day() and not self._resting("wifi", sensor):
+                    weak.append({"id": sensor, "name": tablet.name or self._device_name(sensor, WIFI_WORDS)})
+            if weak:
+                week = now.isocalendar()
+                add("wifi", f"wifi:{week[0]}-{week[1]}", weak)
 
         out.sort(key=lambda n: RANK[n["kind"]])
         return out

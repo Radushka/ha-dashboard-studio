@@ -25,6 +25,19 @@
     "sensor": {
       "battery": {
         "name": "Batería"
+      },
+      "wifi_signal": {
+        "name": "Señal Wi-Fi"
+      },
+      "wifi": {
+        "name": "Wi-Fi",
+        "state": {
+          "strong": "Fuerte",
+          "fair": "Media",
+          "weak": "Débil",
+          "wired": "Cable",
+          "connected": "Conectado"
+        }
       }
     },
     "binary_sensor": {

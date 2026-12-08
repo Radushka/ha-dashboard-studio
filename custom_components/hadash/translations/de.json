@@ -25,6 +25,19 @@
     "sensor": {
       "battery": {
         "name": "Akku"
+      },
+      "wifi_signal": {
+        "name": "WLAN-Signal"
+      },
+      "wifi": {
+        "name": "WLAN",
+        "state": {
+          "strong": "Stark",
+          "fair": "Mittel",
+          "weak": "Schwach",
+          "wired": "Kabel",
+          "connected": "Verbunden"
+        }
       }
     },
     "binary_sensor": {

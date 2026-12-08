@@ -22,6 +22,7 @@ import collections
 import itertools
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -61,6 +62,27 @@ CARE_HIGH = 80
 SIGNAL_POWER = f"{DOMAIN}_satellite_power_{{}}"
 
 
+# Wi-Fi signal words, in dBm: "strong" at -60 and above, "weak" below -70 (video and cameras start to stall there),
+# "fair" between. A wall app reads the signal every 30 seconds and sends the average every 10 minutes (renderer
+# satellite.svelte.ts), so the chart has 6 points an hour and Home Assistant's database stays small.
+WIFI_STRONG = -60
+WIFI_WEAK = -70
+# A day of readings (10 minutes apart), for the "weak all day" notice.
+WIFI_KEEP_S = 86400.0
+
+
+def wifi_word(network: str | None, signal: int | None) -> str | None:
+    """The plain word for a tablet's connection: strong, fair, weak, wired, or connected (an iPad, which cannot
+    read its Wi-Fi signal). None: not known yet."""
+    if network == "wired":
+        return "wired"
+    if network != "wifi":
+        return None
+    if signal is None:
+        return "connected"
+    return "strong" if signal >= WIFI_STRONG else "fair" if signal >= WIFI_WEAK else "weak"
+
+
 def signal_seen(tablet: str) -> str:
     return SIGNAL_SEEN.format(tablet)
 
@@ -95,6 +117,11 @@ class Tablet:
         # Its battery, as the wall app says it (0 to 100; None: not known), and whether it charges.
         self.battery: int | None = None
         self.charging: bool | None = None
+        # How it reaches the network ("wifi", "wired"; None: not said yet), its Wi-Fi signal in dBm (None: the
+        # tablet cannot tell, as on an iPad), and the last day of readings as (time.time(), dBm).
+        self.network: str | None = None
+        self.signal: int | None = None
+        self.signals: deque[tuple[float, int]] = deque(maxlen=200)
         # Battery care (see battery_care.py): the plug that charges it, and the band it keeps the battery in.
         self.plug = ""
         self.care_low = CARE_LOW
@@ -105,6 +132,15 @@ class Tablet:
     @property
     def connected(self) -> bool:
         return self.send is not None
+
+    def weak_all_day(self, now: float | None = None) -> bool:
+        """The Wi-Fi signal was weak through the last day: at least 12 hours of readings, and most of them weak."""
+        now = time.time() if now is None else now
+        recent = [(at, dbm) for at, dbm in self.signals if now - at <= WIFI_KEEP_S]
+        day = [dbm for _, dbm in recent]
+        if len(day) < 36 or now - min(at for at, _ in recent) < 12 * 3600:
+            return False
+        return sorted(day)[len(day) // 2] < WIFI_WEAK
 
 
 class Contest:
@@ -281,6 +317,15 @@ class Satellites:
         self.care.check(tablet)
 
     @callback
+    def wifi(self, tablet: Tablet, network: str, signal: int | None) -> None:
+        """How the tablet reaches the network, and its Wi-Fi signal: its Wi-Fi sensors and the weak-signal notice."""
+        tablet.network = network if network in ("wifi", "wired") else None
+        tablet.signal = signal if tablet.network == "wifi" and signal is not None and -100 <= signal < 0 else None
+        if tablet.signal is not None:
+            tablet.signals.append((time.time(), tablet.signal))
+        async_dispatcher_send(self.hass, signal_power(tablet.id))
+
+    @callback
     def set_care(self, tablet: Tablet, *, plug: str | None = None, low: int | None = None, high: int | None = None) -> None:
         """Battery care's plug or band, chosen on the tablet's device in Home Assistant."""
         if plug is not None:
@@ -365,6 +410,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_state)
     websocket_api.async_register_command(hass, ws_watching)
     websocket_api.async_register_command(hass, ws_power)
+    websocket_api.async_register_command(hass, ws_wifi)
     websocket_api.async_register_command(hass, ws_heard)
     websocket_api.async_register_command(hass, ws_heard_list)
 
@@ -603,6 +649,24 @@ def ws_power(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
     tablet = _tablet(hass, msg["tablet"])
     if tablet and tablet.connected:
         satellites.power(tablet, msg["battery"], msg["charging"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/satellite/wifi",
+        vol.Required("tablet"): str,
+        vol.Required("network"): vol.In(("wifi", "wired", "none")),
+        vol.Optional("signal"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=-120, max=0))),
+    }
+)
+@callback
+def ws_wifi(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The tablet's Wi-Fi signal (10-minute average) and how it is connected: its Wi-Fi sensors."""
+    satellites: Satellites = hass.data[SATELLITES]
+    tablet = _tablet(hass, msg["tablet"])
+    if tablet and tablet.connected:
+        satellites.wifi(tablet, msg["network"], msg.get("signal"))
     connection.send_result(msg["id"])
 
 
