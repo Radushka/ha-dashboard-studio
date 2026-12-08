@@ -91,6 +91,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await hass.data[DOMAIN].async_load()
     hass.data[DRAFT] = DraftStore(hass)
     await hass.data[DRAFT].async_load()
+    # A change by voice that nobody kept at the screen: the administrators' phones can publish it (keep_phone.py).
+    from .keep_phone import async_start_keep_phone
+
+    async_start_keep_phone(hass)
     hass.data[PRO] = ProManager(hass)
     await hass.data[PRO].async_load()
     hass.data[PRO].async_start()
