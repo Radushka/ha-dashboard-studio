@@ -301,7 +301,8 @@ def guest_mode_on(hass: HomeAssistant) -> bool:
     """The integration's guest switch is on."""
     reg = er.async_get(hass)
     for entry in reg.entities.values():
-        if entry.platform == DOMAIN and entry.domain == "switch":
+        # Only the guest switch: the tablet lock is a switch of ours too (tablet_lock.py).
+        if entry.platform == DOMAIN and entry.domain == "switch" and entry.unique_id == "guest_mode":
             state = hass.states.get(entry.entity_id)
             if state and state.state == "on":
                 return True

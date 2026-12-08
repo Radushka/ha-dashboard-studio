@@ -38,6 +38,7 @@ from .helper import async_setup_helper
 from .safety import async_setup as async_setup_safety
 from .phones import async_setup as async_setup_phones
 from .guest_link import async_setup as async_setup_guest_link
+from .tablet_lock import async_setup as async_setup_tablet_lock
 from .tvpair import async_setup as async_setup_tvpair
 from .reminders import async_setup as async_setup_reminders
 from .timed import async_setup as async_setup_timed
@@ -136,6 +137,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_phones(hass)
     # Guest phone link (free): the guest's phone as a small, safe remote while guest mode is on.
     await async_setup_guest_link(hass)
+    # Tablet lock (free): one PIN or an administrator's phone before a wall's settings and grown-up taps.
+    await async_setup_tablet_lock(hass)
     # Studio TV pairs with a QR code instead of a typed token.
     async_setup_tvpair(hass)
     await async_setup_intercom(hass)

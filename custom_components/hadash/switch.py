@@ -21,6 +21,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 from .guest_link import LINKS
+from .tablet_lock import KEY as LOCK_KEY, TabletLock
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +41,57 @@ def event_counts(settings: dict[str, Any], title: str) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    async_add_entities([GuestSwitch(hass)])
+    entities: list[SwitchEntity] = [GuestSwitch(hass)]
+    if LOCK_KEY in hass.data:
+        entities.append(TabletLockSwitch(hass, hass.data[LOCK_KEY]))
+    async_add_entities(entities)
+
+
+class TabletLockSwitch(SwitchEntity, RestoreEntity):
+    """switch.dashboard_studio_tablet_lock: the tablet lock of every screen (tablet_lock.py). Nothing is locked
+    until a PIN is set in the studio; setting the first PIN turns it on."""
+
+    _attr_has_entity_name = False
+    _attr_name = "Dashboard Studio tablet lock"
+    _attr_unique_id = "tablet_lock"
+    _attr_should_poll = False
+
+    def __init__(self, hass: HomeAssistant, lock: TabletLock) -> None:
+        self.hass = hass
+        self._lock = lock
+        self._attr_is_on = True
+
+    @property
+    def icon(self) -> str:
+        return "mdi:lock" if self._attr_is_on else "mdi:lock-open-variant"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"pin_set": self._lock.has_pin}
+
+    async def async_added_to_hass(self) -> None:
+        last = await self.async_get_last_state()
+        if last is not None:
+            self._attr_is_on = last.state == STATE_ON
+        self._lock.on = bool(self._attr_is_on)
+        self.hass.data[f"{LOCK_KEY}_switch"] = self
+        self.async_on_remove(lambda: self.hass.data.pop(f"{LOCK_KEY}_switch", None))
+        # A new PIN changes the attribute.
+        self.async_on_remove(self._lock.async_listen(self.async_write_ha_state))
+        self._lock.changed()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self.set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.set(False)
+
+    @callback
+    def set(self, on: bool) -> None:
+        self._attr_is_on = on
+        self._lock.on = on
+        # changed() writes the state too (the listener above).
+        self._lock.changed()
 
 
 class GuestSwitch(SwitchEntity, RestoreEntity):

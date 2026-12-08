@@ -55,6 +55,11 @@ SINGLE: dict[str, tuple[str, ...]] = {
                "binary_sensor", "automation", "siren", "humidifier", "cover", "valve", "water_heater"),
     "todo": ("todo",),
     "gauge": ("sensor",),
+    # One thing in plain words (lib/homeItems.ts): a tank level, a fridge temperature, soil moisture, a car battery.
+    "tank": ("sensor",),
+    "fridge": ("sensor",),
+    "plant": ("sensor",),
+    "car": ("sensor",),
     "alarm": ("alarm_control_panel",),
 }
 OPTIONAL_ENTITY = {"energy": ("sensor",)}
