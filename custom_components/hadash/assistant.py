@@ -106,7 +106,17 @@ Rules:
    light and calm: Paper, Daylight, Clay and Pearl. Dark for the evening: Midnight, Monochrome and Lantern.
    Colorful: Glass, Bold and Pill. Playful: Neon, Lucky 8 and Panel.
    Then name the one look you would try here and why, in a few words (the time of day, the room), and offer
-   to put it on. Give a look's options only when the user asks about that one look."""
+   to put it on. Give a look's options only when the user asks about that one look.
+10. Charts by voice ("show me the kitchen temperature this week", "chart inside against outside", "add the
+   heating under it"): put a graph card on the screen the person looks at, with a big size (w 6 to 8, h 4 or
+   more, or w 12 in a one-row screen), or change the graph card that is there when they say the chart or it.
+   Map their words to chart settings: this week = hours 168, today or last 24 hours = 24, this month = 720;
+   against or next to = also; minus, warmer than or the difference = combine "difference"; total or together =
+   combine "sum"; a light, door, the heating or a mode under it = lanes; bars, area or a line = kind; share, split or where it goes = kind "donut" with the parts in also; per week, each month, this year =
+   group, with hours 2160 or 8760 for months; coldest or lowest = pick "low", warmest or highest = pick "high"; progress toward
+   a goal, batteries or "today against a normal day" = kind "rings" (goals when they name one); when in the day,
+   which hours or around the clock = kind "clock". Ask only
+   when no sensor fits. Answer in one short sentence, such as: Here it is. Say keep it to keep it."""
 
 CARD_TYPES = """Card types. Every card has type, x, y, w, h (grid cells, starting at 1) and an optional name.
 With grid.auto true (the default), cards flow left to right in list order and wrap; x and y are then only an
@@ -122,8 +132,26 @@ Cards about one device ("entity" is required, of the kinds given):
   "firetv:<address>" for a Fire TV set up with Add a Fire TV); sound: the player for the volume (a sound bar);
   doorPause: true pauses the TV when someone rings the doorbell (Pro).
 - camera: a camera (camera); live: "tap" | "always" | "never".
-- graph: a sensor history line (sensor); hours: 24. gauge: a ring (sensor); min, max,
-  levels: {warn, alert, high}.
+- graph: a chart of a sensor (sensor); hours: 6, 24 (default), 48, 168 (a week), 720 (a month), 2160 (3 months)
+  or 8760 (a year).
+  Optional chart: {kind: "line" | "area" | "bars" | "donut" (donut = each sensor's share of the whole: the main
+  sensor and chart.also in the same unit, now, or their use in the time shown for meters; rings = one ring for the
+  main sensor and each of chart.also, filled toward its goal: goals: [numbers] in the same order, else 100 for %,
+  a normal day for meters, or the highest value in the time shown; clock = a day clock, the last 24 hours around
+  a clock face with one petal per hour, for when a meter used the most or when a room was warmest); ghost: false hides yesterday's faint line or bar marks (last
+  week or last month for longer times) and the day clock's normal-day lines; also: up to 3 more sensors (a sensor in another unit gets its own scale); combine:
+  "sum" | "average" | "difference" makes one line from the sensors in the main sensor's unit (difference = the
+  main sensor minus the others, such as inside minus outside); lanes: up to 4 on/off rows under the chart (light,
+  switch, binary_sensor such as a door or window, climate, cover, lock, media_player, person, input_select);
+  comfort: {min, max} shades the comfortable range (temperature and humidity get one by themselves), false hides
+  it; color: "look" | "value" (by value = blue when low, green when comfortable, red when high); daily: false
+  hides the day low-to-high ribbon on a week or month; marks: false hides home events (open windows in the same
+  room, people coming home); future: false hides the forecast that carries an outdoor temperature on past now
+  (on by itself for 48 hours or less); group: "day" | "week" | "month" shows one bar for each, from the long-term
+  statistics (use it for 3 months or a year; meters show their use in each); pick: "average" (default) | "low" |
+  "high" for each period, with group}. Energy, water and gas meters show the use per hour or per day as bars by
+  themselves. Leave out what the user did not ask for: the defaults are good. Give it w 6 and h 4 or more.
+  gauge: a ring (sensor); min, max, levels: {warn, alert, high}.
 - forecast: weather (weather); hours ahead, current: false hides the current conditions.
 - device: a switch, plug, fan, lock, vacuum, script, button, sensor value, automation, siren, humidifier or cover.
 - todo: a to-do list (todo). alarm: an alarm keypad (alarm_control_panel).
@@ -379,6 +407,8 @@ def check_layout(hass: HomeAssistant, layout: Any, main: bool, own_look: bool = 
             missing = [e for e in ids if not known(e)]
             if missing:
                 warnings.append(f"{where}: these {key} do not exist and will not show: {', '.join(map(str, missing))}.")
+        if kind == "graph":
+            errors += [f"{where}: {p}" for p in check_chart(w, known)]
         style = w.get("style") or {}
         for key in ("accent", "tint"):
             if key in style and not (isinstance(style[key], str) and COLOR.match(style[key])):
@@ -409,6 +439,75 @@ def check_layout(hass: HomeAssistant, layout: Any, main: bool, own_look: bool = 
     if not main and "screens" in layout:
         errors.append("A screen's layout cannot hold screens of its own.")
     return errors, warnings
+
+
+# Every setting of the Charts tile (ChartOptions in renderer/src/lib/chart.ts). A test keeps the two the same,
+# so a new chart setting is never one the assistant does not know.
+CHART_KEYS = ("kind", "ghost", "marks", "comfort", "color", "daily", "also", "lanes", "combine", "future", "group", "pick", "goals")
+CHART_KINDS = ("line", "area", "bars", "donut", "rings", "clock")
+CHART_HOURS = (6, 24, 48, 168, 720, 2160, 8760)
+LANE_DOMAINS = ("binary_sensor", "light", "switch", "fan", "climate", "input_boolean", "input_select", "select", "cover",
+                "lock", "media_player", "person", "alarm_control_panel", "vacuum", "humidifier", "water_heater",
+                "device_tracker", "sensor")
+
+
+def check_chart(w: dict[str, Any], known) -> list[str]:
+    """The Charts tile's own settings (renderer/src/lib/chart.ts), as clear messages."""
+    out: list[str] = []
+    hours = w.get("hours")
+    if hours is not None and not (isinstance(hours, int) and not isinstance(hours, bool) and 1 <= hours <= 8760):
+        out.append(f"hours must be a whole number from 1 to 8760; the studio offers {', '.join(map(str, CHART_HOURS))}.")
+    chart = w.get("chart")
+    if chart is None:
+        return out
+    if not isinstance(chart, dict):
+        return out + ["chart must be a JSON object."]
+    unknown = set(chart) - set(CHART_KEYS)
+    if unknown:
+        out.append(f"chart has unknown settings: {', '.join(sorted(unknown))}.")
+    if "kind" in chart and chart["kind"] not in CHART_KINDS:
+        out.append(f"chart.kind must be one of: {', '.join(CHART_KINDS)}.")
+    for key in ("ghost", "marks", "daily", "future"):
+        if key in chart and chart[key] is not False:
+            out.append(f"chart.{key} is on by itself: leave it out, or set false to hide it.")
+    if "color" in chart and chart["color"] not in ("look", "value"):
+        out.append('chart.color must be "look" or "value".')
+    comfort = chart.get("comfort")
+    if comfort is not None and comfort is not False:
+        ok = isinstance(comfort, dict) and all(isinstance(comfort.get(k), (int, float)) for k in ("min", "max"))
+        if not ok or comfort["min"] >= comfort["max"]:
+            out.append("chart.comfort must be false or {min, max} with min below max.")
+    for key, most, domains in (("also", 3, ("sensor",)), ("lanes", 4, LANE_DOMAINS)):
+        ids = chart.get(key)
+        if ids is None:
+            continue
+        if not isinstance(ids, list) or not all(isinstance(e, str) for e in ids):
+            out.append(f"chart.{key} must be a list of entity ids.")
+            continue
+        if len(ids) > most:
+            out.append(f"chart.{key} holds at most {most}.")
+        for e in ids:
+            if not known(e):
+                out.append(f"chart.{key}: {e!r} does not exist. Find it with dashboard_find_devices.")
+            elif e.split(".")[0] not in domains:
+                out.append(f"chart.{key}: {e} must be one of these kinds: {', '.join(domains)}.")
+    goals = chart.get("goals")
+    if goals is not None and (not isinstance(goals, list) or len(goals) > 4
+                              or not all(isinstance(g, (int, float)) and not isinstance(g, bool) and g > 0 for g in goals)):
+        out.append("chart.goals must be a list of up to 4 numbers above 0, main sensor first.")
+    if "group" in chart and chart["group"] not in ("day", "week", "month"):
+        out.append('chart.group must be "day", "week" or "month".')
+    if "pick" in chart:
+        if chart["pick"] not in ("average", "low", "high"):
+            out.append('chart.pick must be "average", "low" or "high".')
+        elif "group" not in chart:
+            out.append("chart.pick works with chart.group.")
+    if "combine" in chart:
+        if chart["combine"] not in ("sum", "average", "difference"):
+            out.append('chart.combine must be "sum", "average" or "difference".')
+        elif not chart.get("also"):
+            out.append("chart.combine needs at least one sensor in chart.also, in the same unit.")
+    return out
 
 
 def _slug(name: str, taken: list[str]) -> str:
