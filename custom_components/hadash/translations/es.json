@@ -54,6 +54,9 @@
       }
     },
     "number": {
+      "volume": {
+        "name": "Volumen"
+      },
       "charge_from": {
         "name": "Cargar desde"
       },
@@ -114,6 +117,28 @@
         "minutes": {
           "name": "Minutos",
           "description": "Cuánto tiempo sigue encendido."
+        }
+      }
+    },
+    "announce": {
+      "name": "Anunciar en una tableta de pared",
+      "description": "Dice un mensaje en las tabletas de pared elegidas, con un volumen solo para este mensaje. Después la tableta vuelve a su propio volumen.",
+      "fields": {
+        "message": {
+          "name": "Mensaje",
+          "description": "Las palabras que se dicen."
+        },
+        "media_id": {
+          "name": "Medio",
+          "description": "Un sonido que se reproduce en lugar de decir el mensaje."
+        },
+        "preannounce": {
+          "name": "Sonido antes",
+          "description": "Reproduce un sonido corto antes del mensaje."
+        },
+        "volume": {
+          "name": "Volumen",
+          "description": "El volumen, de 0 a 100, solo para este mensaje. Vacío: el volumen propio de la tableta."
         }
       }
     }

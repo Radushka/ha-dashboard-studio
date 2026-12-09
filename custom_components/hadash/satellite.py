@@ -122,6 +122,9 @@ class Tablet:
         self.network: str | None = None
         self.signal: int | None = None
         self.signals: deque[tuple[float, int]] = deque(maxlen=200)
+        # Its volume, 0 to 100, as the page says it (None: not said yet). On a Fire tablet it is the tablet's own media
+        # volume; an iPad does not let apps change its volume, so there it is how loud our app plays its own sounds.
+        self.volume: int | None = None
         # Battery care (see battery_care.py): the plug that charges it, and the band it keeps the battery in.
         self.plug = ""
         self.care_low = CARE_LOW
@@ -345,6 +348,24 @@ class Satellites:
         self.care.check(tablet)
 
     @callback
+    def set_volume(self, tablet: Tablet, level: int) -> None:
+        """Sets the tablet's volume (the Volume number on its device, for example before an announcement)."""
+        if tablet.send is None:
+            raise ConnectionError(f"{tablet.name or tablet.id} is not connected")
+        tablet.send({"action": "volume", "level": max(0, min(100, int(level)))})
+        # Shown at once; the tablet says the level it really took a moment later.
+        self.volume(tablet, level)
+
+    @callback
+    def volume(self, tablet: Tablet, level: int) -> None:
+        """The tablet's volume, as it says it (it also changes with the tablet's own buttons)."""
+        level = max(0, min(100, int(level)))
+        if tablet.volume == level:
+            return
+        tablet.volume = level
+        async_dispatcher_send(self.hass, signal_power(tablet.id))
+
+    @callback
     def command(self, tablet: Tablet, action: str) -> None:
         """Tells the tablet to do something now: "reload" its page, or "wake" its screen."""
         if tablet.send is None:
@@ -411,6 +432,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_watching)
     websocket_api.async_register_command(hass, ws_power)
     websocket_api.async_register_command(hass, ws_wifi)
+    websocket_api.async_register_command(hass, ws_volume)
     websocket_api.async_register_command(hass, ws_heard)
     websocket_api.async_register_command(hass, ws_heard_list)
 
@@ -667,6 +689,23 @@ def ws_wifi(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     tablet = _tablet(hass, msg["tablet"])
     if tablet and tablet.connected:
         satellites.wifi(tablet, msg["network"], msg.get("signal"))
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/satellite/volume",
+        vol.Required("tablet"): str,
+        vol.Required("volume"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+    }
+)
+@callback
+def ws_volume(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The tablet's volume, 0 to 100: its Volume number."""
+    satellites: Satellites = hass.data[SATELLITES]
+    tablet = _tablet(hass, msg["tablet"])
+    if tablet and tablet.connected:
+        satellites.volume(tablet, msg["volume"])
     connection.send_result(msg["id"])
 
 

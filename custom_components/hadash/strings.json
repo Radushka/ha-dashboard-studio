@@ -65,6 +65,9 @@
       }
     },
     "number": {
+      "volume": {
+        "name": "Volume"
+      },
       "charge_from": {
         "name": "Charge from"
       },
@@ -125,6 +128,28 @@
         "minutes": {
           "name": "Minutes",
           "description": "How long it stays on."
+        }
+      }
+    },
+    "announce": {
+      "name": "Announce on a wall tablet",
+      "description": "Says a message on the chosen wall tablets, at a volume for this message only. The tablet goes back to its own volume after.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "The words to say."
+        },
+        "media_id": {
+          "name": "Media",
+          "description": "A sound to play instead of speaking the message."
+        },
+        "preannounce": {
+          "name": "Sound first",
+          "description": "Plays a short sound before the message."
+        },
+        "volume": {
+          "name": "Volume",
+          "description": "How loud, from 0 to 100, for this message only. Empty: the tablet's own volume."
         }
       }
     }

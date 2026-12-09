@@ -8,6 +8,9 @@
     },
     "turn_on_for": {
       "service": "mdi:timer-outline"
+    },
+    "announce": {
+      "service": "mdi:bullhorn-outline"
     }
   },
   "entity": {
@@ -25,6 +28,9 @@
       }
     },
     "number": {
+      "volume": {
+        "default": "mdi:volume-high"
+      },
       "charge_from": {
         "default": "mdi:battery-arrow-up-outline"
       },

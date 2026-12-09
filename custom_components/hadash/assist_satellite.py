@@ -6,6 +6,7 @@ import logging
 from collections.abc import AsyncIterable, Callable
 from typing import Any
 
+import voluptuous as vol
 from homeassistant.components.assist_pipeline import (
     PipelineEvent,
     PipelineEventType,
@@ -22,10 +23,10 @@ from homeassistant.components.assist_satellite.entity import AssistSatelliteStat
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, async_get_current_platform
 
 from .const import DOMAIN, PRO, SATELLITES
 from .satellite import SIGNAL_NEW, Satellites, Tablet, signal_seen
@@ -43,6 +44,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     for tablet in list(satellites.tablets.values()):
         add(tablet)
     entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_NEW, add))
+
+    # hadash.announce: Home Assistant's announce, with a volume for this one message. The tablet plays it at that
+    # volume and goes back to its own volume after, so no automation has to put it back (Martin, 9 Dec 2026).
+    async_get_current_platform().async_register_entity_service(
+        "announce",
+        {
+            vol.Optional("message", default=""): cv.string,
+            vol.Optional("media_id"): cv.string,
+            vol.Optional("preannounce", default=True): cv.boolean,
+            vol.Optional("volume"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+        },
+        "async_announce_at",
+    )
 
 
 def device_info(tablet: Tablet) -> DeviceInfo:
@@ -64,6 +78,8 @@ class WallSatellite(AssistSatelliteEntity):
         self._send: Callable[[dict[str, Any]], None] | None = None
         self._pipeline: str | None = None
         self._handler = 0
+        # The volume for the next announcement only (hadash.announce), 0 to 100.
+        self._volume_once: int | None = None
 
     @property
     def available(self) -> bool:
@@ -175,7 +191,7 @@ class WallSatellite(AssistSatelliteEntity):
     # Speaking
 
     def _play(self, announcement: AssistSatelliteAnnouncement, listen: bool) -> dict[str, Any]:
-        return {
+        play = {
             "action": "announce",
             "url": announcement.media_id,
             "pre": announcement.preannounce_media_id or "",
@@ -183,6 +199,18 @@ class WallSatellite(AssistSatelliteEntity):
             "listen": listen,
             "question": listen and self._ask_question_future is not None,
         }
+        volume, self._volume_once = self._volume_once, None
+        if volume is not None:
+            play["volume"] = volume
+        return play
+
+    async def async_announce_at(self, message: str = "", media_id: str | None = None, preannounce: bool = True, volume: int | None = None) -> None:
+        """hadash.announce: says the message (or plays media_id) on this tablet, at this volume for this message only."""
+        self._volume_once = volume
+        try:
+            await self.async_internal_announce(message, media_id, preannounce)
+        finally:
+            self._volume_once = None
 
     async def async_announce(self, announcement: AssistSatelliteAnnouncement) -> None:
         await self._satellites.play(self._tablet, self._play(announcement, False))

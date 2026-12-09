@@ -54,6 +54,9 @@
       }
     },
     "number": {
+      "volume": {
+        "name": "Volume"
+      },
       "charge_from": {
         "name": "Charger dès"
       },
@@ -114,6 +117,28 @@
         "minutes": {
           "name": "Minutes",
           "description": "Combien de temps il reste allumé."
+        }
+      }
+    },
+    "announce": {
+      "name": "Annoncer sur une tablette murale",
+      "description": "Dit un message sur les tablettes murales choisies, à un volume pour ce message seulement. La tablette reprend ensuite son propre volume.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "Les mots à dire."
+        },
+        "media_id": {
+          "name": "Média",
+          "description": "Un son à jouer au lieu de dire le message."
+        },
+        "preannounce": {
+          "name": "Son avant",
+          "description": "Joue un court son avant le message."
+        },
+        "volume": {
+          "name": "Volume",
+          "description": "Le volume, de 0 à 100, pour ce message seulement. Vide : le volume de la tablette."
         }
       }
     }
