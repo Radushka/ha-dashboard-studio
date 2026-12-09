@@ -150,6 +150,14 @@ SETTINGS: list[Setting] = [
     _saver("Home replay in the evening", "replay", "home replay day story what happened today film evening saver doorbell", pro="replay"),
     _s("Year story in December", "Screensaver", "year story december recap unwrapped wrapped review saver", pro="moments"),
     _s("Show now on the tablets", "Screensaver", "test saver try"),
+    _s("Brightness", "Brightness", "brightness bright dim dimmer dark backlight screen level percent light tv picture",
+       path=("theme", "brightness", "level"), scope="house", kind="size", default=0.8, low=0.1, high=1,
+       note="The everyday brightness of every screen (10% to 100%). Wall tablets and iPads set their backlight; a TV darkens "
+            "its picture. Rest and wake dims from it. A screen may have its own in the Studio's Look tab."),
+    _s("Adjust to the room", "Brightness", "room light lux sensor ambient auto automatic camera illuminance",
+       path=("theme", "brightness", "room"), scope="house", kind="switch", default=False,
+       note="Darker in a dark room, up to the brightness level in a bright one. The light comes from the screen itself "
+            "(iPad camera, tablet light sensor) or a light sensor picked in the Studio."),
     _s("Rest and wake", "Rest and wake", "sleep screen off dark backlight motion wake presence power", path=("rest",), kind="switch", default=False),
     _s("Sleep at night", "Rest and wake", "night dark bedtime off", path=("rest", "night"), kind="switch", default=True,
        on_unless_false=True, needs=("rest",)),

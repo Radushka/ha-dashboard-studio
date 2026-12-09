@@ -27,7 +27,7 @@ from .layout import LayoutStore
 # The values a tablet may fill in for a look the assistant named (LOOK_KEYS in renderer/src/lib/looks.ts).
 LOOK_FILL = ("style", "font", "clockFont", "icons", "accent", "wallpaper", "wallpaperDim", "wallpaperImage", "glass", "menuPanel")
 # What every screen takes from the main layout as it is (HOUSE_THEME_KEYS in renderer/src/lib/screens.ts).
-HOUSE_FILL = ("moments", "language", "guest", "voiceLanguages", "views")
+HOUSE_FILL = ("moments", "language", "guest", "voiceLanguages", "views", "brightness")
 # The last publish from a wall, so Undo can put the version before back: {"published": revision, "before": revision}.
 UNDO = "hadash_wall_undo"
 MAX_LAYOUT = 2_000_000
