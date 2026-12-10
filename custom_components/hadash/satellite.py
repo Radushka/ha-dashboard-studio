@@ -433,6 +433,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_power)
     websocket_api.async_register_command(hass, ws_wifi)
     websocket_api.async_register_command(hass, ws_volume)
+    websocket_api.async_register_command(hass, ws_ping)
     websocket_api.async_register_command(hass, ws_heard)
     websocket_api.async_register_command(hass, ws_heard_list)
 
@@ -690,6 +691,16 @@ def ws_wifi(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     if tablet and tablet.connected:
         satellites.wifi(tablet, msg["network"], msg.get("signal"))
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/satellite/ping", vol.Required("tablet"): str})
+@callback
+def ws_ping(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Whether Home Assistant knows this tablet on this very connection. The page asks now and then: when the answer
+    is no while the page thinks it is joined (after a Home Assistant restart, Martin 9 Dec 2026), it joins again."""
+    tablet = _tablet(hass, msg["tablet"])
+    joined = bool(tablet and tablet.connected and tablet.connection == id(connection))
+    connection.send_result(msg["id"], {"joined": joined})
 
 
 @websocket_api.websocket_command(
