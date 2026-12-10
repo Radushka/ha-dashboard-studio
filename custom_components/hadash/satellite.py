@@ -434,6 +434,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_wifi)
     websocket_api.async_register_command(hass, ws_volume)
     websocket_api.async_register_command(hass, ws_ping)
+    websocket_api.async_register_command(hass, ws_trouble)
     websocket_api.async_register_command(hass, ws_heard)
     websocket_api.async_register_command(hass, ws_heard_list)
 
@@ -700,7 +701,28 @@ def ws_ping(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     is no while the page thinks it is joined (after a Home Assistant restart, Martin 9 Dec 2026), it joins again."""
     tablet = _tablet(hass, msg["tablet"])
     joined = bool(tablet and tablet.connected and tablet.connection == id(connection))
-    connection.send_result(msg["id"], {"joined": joined})
+    # wanted: this Home Assistant makes wall tablets satellites now (Pro, Dashboard Studio started). A wall page that
+    # stays not joined while wanted reloads itself (lib/wallWatch, Martin 10 Dec 2026: iPads after a restart).
+    satellites: Satellites = hass.data[SATELLITES]
+    connection.send_result(msg["id"], {"joined": joined, "wanted": satellites.pro and satellites.entry is not None})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/satellite/trouble",
+        vol.Required("tablet"): str,
+        vol.Optional("name", default=""): str,
+        vol.Required("what"): str,
+    }
+)
+@callback
+def ws_trouble(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """A wall page that could not join by itself says so, once, before and after it reloads: one line in the log,
+    so a tablet that stays "unavailable" leaves a trace that a customer can send us."""
+    tablet = _tablet(hass, msg["tablet"])
+    name = (tablet.name if tablet else "") or msg["name"].strip()[:60] or msg["tablet"][:24]
+    _LOGGER.warning("Wall tablet %s: %s", name, msg["what"].strip()[:300])
+    connection.send_result(msg["id"])
 
 
 @websocket_api.websocket_command(
