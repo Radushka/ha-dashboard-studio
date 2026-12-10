@@ -152,6 +152,16 @@
           "description": "How loud, from 0 to 100, for this message only. Empty: the tablet's own volume."
         }
       }
+    },
+    "holiday_lights": {
+      "name": "Holiday lights",
+      "description": "Turns the holiday lights on or off now. They still come on at sunset and go off at bedtime, Advent to 6 January.",
+      "fields": {
+        "on": {
+          "name": "On",
+          "description": "On or off."
+        }
+      }
     }
   }
 }

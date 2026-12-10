@@ -35,6 +35,13 @@ clear_note:
       example: "garage_open"
       selector:
         text:
+holiday_lights:
+  fields:
+    "on":
+      required: true
+      example: true
+      selector:
+        boolean:
 turn_on_for:
   fields:
     entity_id:

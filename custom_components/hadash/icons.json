@@ -6,6 +6,9 @@
     "clear_note": {
       "service": "mdi:note-remove-outline"
     },
+    "holiday_lights": {
+      "service": "mdi:string-lights"
+    },
     "turn_on_for": {
       "service": "mdi:timer-outline"
     },

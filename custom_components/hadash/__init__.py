@@ -43,6 +43,8 @@ from .brightness import async_register as async_register_brightness
 from .tvpair import async_setup as async_setup_tvpair
 from .reminders import async_setup as async_setup_reminders
 from .timed import async_setup as async_setup_timed
+from .holiday_lights import async_setup as async_setup_holiday_lights
+from .vacuum_rooms import async_setup as async_setup_vacuum_rooms
 from .assistant import async_register as async_register_assistant
 from .autoupdate import AutoUpdater
 from .const import AUTO, DOMAIN, DOORSTEP, DRAFT, PANEL, PHOTO_VIEW, PRO, SATELLITES, SPOTS, TVS, URL_BASE, VERSION, WWW
@@ -135,6 +137,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_reminders(hass)
     # On for a while: a heater or a pump on for some minutes, turned off here (free).
     await async_setup_timed(hass)
+    # Holiday lights with no setup: festive lights on at sunset and off at bedtime, Advent to 6 January (free).
+    await async_setup_holiday_lights(hass)
+    # Clean this room: which rooms each robot vacuum can clean, for the room pages (free).
+    await async_setup_vacuum_rooms(hass)
     await async_setup_phones(hass)
     # Guest phone link (free): the guest's phone as a small, safe remote while guest mode is on.
     await async_setup_guest_link(hass)

@@ -141,6 +141,16 @@
           "description": "Le volume, de 0 à 100, pour ce message seulement. Vide : le volume de la tablette."
         }
       }
+    },
+    "holiday_lights": {
+      "name": "Lumières des fêtes",
+      "description": "Allume ou éteint les lumières des fêtes maintenant. Elles s’allument toujours au coucher du soleil et s’éteignent à l’heure du coucher, de l’Avent au 6 janvier.",
+      "fields": {
+        "on": {
+          "name": "Allumées",
+          "description": "Allumées ou éteintes."
+        }
+      }
     }
   }
 }

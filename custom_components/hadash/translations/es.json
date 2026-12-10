@@ -141,6 +141,16 @@
           "description": "El volumen, de 0 a 100, solo para este mensaje. Vacío: el volumen propio de la tableta."
         }
       }
+    },
+    "holiday_lights": {
+      "name": "Luces de fiesta",
+      "description": "Enciende o apaga ahora las luces de fiesta. Siguen encendiéndose al atardecer y apagándose a la hora de dormir, desde Adviento hasta el 6 de enero.",
+      "fields": {
+        "on": {
+          "name": "Encendidas",
+          "description": "Encendidas o apagadas."
+        }
+      }
     }
   }
 }

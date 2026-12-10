@@ -141,6 +141,16 @@
           "description": "Wie laut, von 0 bis 100, nur für diese Nachricht. Leer: die eigene Lautstärke des Tablets."
         }
       }
+    },
+    "holiday_lights": {
+      "name": "Festbeleuchtung",
+      "description": "Schaltet die Festbeleuchtung jetzt ein oder aus. Sie geht weiter bei Sonnenuntergang an und zur Schlafenszeit aus, vom ersten Advent bis zum 6. Januar.",
+      "fields": {
+        "on": {
+          "name": "An",
+          "description": "An oder aus."
+        }
+      }
     }
   }
 }

@@ -569,6 +569,7 @@ async def async_setup(hass: HomeAssistant) -> None:
     hass.data[ENERGY] = guess
     guess.start()
     websocket_api.async_register_command(hass, ws_guess)
+    websocket_api.async_register_command(hass, ws_now)
     # Cheaper power hours: the price clock (free, power_clock.py).
     from .power_clock import async_setup as async_setup_clock
 
@@ -588,3 +589,74 @@ async def ws_guess(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
         _LOGGER.debug("Energy guess failed", exc_info=True)
         state = {"ready": False}
     connection.send_result(msg["id"], state)
+
+
+# What is running now (Pro): the same guesses as the week, from this moment's states, plus plugs and devices that
+# measure their power. Biggest first. The card shows names and bars only, never the watts.
+
+NOW_MIN_W = 3.0
+NOW_TOP = 8
+
+
+def running_now(hass: HomeAssistant, guessed: dict[str, tuple[Profile, str | None]]) -> list[dict[str, Any]]:
+    """[{kind, area, ids, watts, measured}] for what uses power now, biggest first."""
+    ents = er.async_get(hass)
+    whole = re.compile(r"home|house|total|grid|main|whole|maison|haus|casa|import|export|solar|battery", re.I)
+    out: dict[str, dict[str, Any]] = {}
+    measured_devices: set[str] = set()
+    for s in hass.states.async_all("sensor"):
+        if s.attributes.get("device_class") != "power":
+            continue
+        unit = s.attributes.get("unit_of_measurement")
+        if unit not in ("W", "kW"):
+            continue
+        entry = ents.async_get(s.entity_id)
+        if entry is None or not entry.device_id or entry.platform in SKIP_PLATFORMS or whole.search(s.entity_id):
+            continue
+        if entry.device_id in measured_devices:
+            continue
+        try:
+            w = float(s.state) * (1000 if unit == "kW" else 1)
+        except ValueError:
+            continue
+        measured_devices.add(entry.device_id)
+        if w >= NOW_MIN_W:
+            out[s.entity_id] = {"kind": "measured", "area": None, "ids": [s.entity_id], "watts": w, "measured": True}
+    for eid, (p, area) in guessed.items():
+        entry = ents.async_get(eid)
+        if entry is not None and entry.device_id in measured_devices:
+            continue
+        s = hass.states.get(eid)
+        if s is None:
+            continue
+        w = watts_now(p, s.state, dict(s.attributes))
+        if w < NOW_MIN_W:
+            continue
+        key = f"lights:{area or ''}" if p.kind == "lights" else eid
+        item = out.setdefault(key, {"kind": p.kind, "area": area, "ids": [], "watts": 0.0, "measured": False})
+        item["ids"].append(eid)
+        item["watts"] += w
+    items = sorted(out.values(), key=lambda i: -i["watts"])[:NOW_TOP]
+    for i in items:
+        i["watts"] = round(i["watts"])
+        i["ids"] = i["ids"][:12]
+    return items
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/energy/now"})
+@callback
+def ws_now(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    from .const import PRO  # noqa: PLC0415
+
+    pro_state = hass.data[PRO].state() if PRO in hass.data else {"plan": "free"}
+    if pro_state.get("plan") == "free":
+        connection.send_result(msg["id"], {"pro": False, "items": []})
+        return
+    guess: EnergyGuess = hass.data[ENERGY]
+    try:
+        guessed, _ = guess._candidates()  # noqa: SLF001
+        items = running_now(hass, guessed)
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Running now failed", exc_info=True)
+        items = []
+    connection.send_result(msg["id"], {"pro": True, "items": items})
