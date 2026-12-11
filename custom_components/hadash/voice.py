@@ -208,12 +208,18 @@ def async_register(hass: HomeAssistant) -> None:
         return run
 
     from .room_sound import SENTENCES as VOLUME_SENTENCES
+    from .vacuum_rooms import SENTENCES as CLEAN_SENTENCES, async_voice as clean_voice
+
+    async def clean(user_input: Any, result: Any) -> str | None:
+        """ "clean the kitchen": a robot vacuum that knows the room goes there (free)."""
+        return await clean_voice(hass, slot(result, "where"), user_input.language)
 
     # A change in Home Assistant's Assist must never stop the dashboards from loading: only the sentences go.
     try:
         manager = get_agent_manager(hass)
         pairs = [(SENTENCES["show"], show), (SENTENCES["off"], off)]
         pairs += [(VOLUME_SENTENCES[kind], volume(kind)) for kind in ("louder", "quieter", "volume")]
+        pairs.append((CLEAN_SENTENCES, clean))
         for sentences, call in pairs:
             if TriggerDetails is not None:
                 manager.register_trigger(TriggerDetails(sentences, call))
