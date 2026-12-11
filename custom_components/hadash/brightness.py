@@ -23,7 +23,7 @@ KEY = "hadash_brightness_said"
 def _share(v: Any) -> float | None:
     if v is None:
         return None
-    return round(max(0.1, min(1.0, float(v))), 2)
+    return round(max(0.01, min(1.0, float(v))), 2)
 
 
 @websocket_api.websocket_command(
