@@ -2,7 +2,7 @@
 
 An assistant's change goes to the studio's draft first (draft.py), so a voice mistake never changes every tablet
 at once. The tablet that asked shows the change at once on its own screen, with a small bar: Publish or Not now.
-A tap, or "publish" or "keep this look" by voice, sends it to every tablet. Undo puts the version before back.
+A tap, or "publish" or "keep this look" by voice, sends it out: only the screens it changes take it (reach). Undo puts the version before back.
 
 Only a draft that holds nothing but the assistant's changes may be published here (DraftStore.wall_ready). Studio
 work in progress is never sent out from a wall. The tablet sends the project with the whole look put on (the
@@ -61,6 +61,42 @@ def _without_fill(project: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def reach(live: dict[str, Any] | None, draft: dict[str, Any]) -> dict[str, Any]:
+    """Which screens a publish of draft changes: {"every": bool, "main": bool, "screens": [names]}.
+
+    A screen with its own layout changes only when its own layout changed (Radu, 2026-12-11: Nabu said a change to
+    the kitchen TV went to every tablet). "main" is the main layout, for the tablets without their own screen. The
+    house values (language, guest mode...) reach every screen; the house look every screen without its own look.
+    """
+    a, b = _without_fill(live or {}), _without_fill(draft)
+    before = {s["id"]: s for s in a.get("screens") or [] if isinstance(s, dict) and s.get("id")}
+    screens = [s for s in b.get("screens") or [] if isinstance(s, dict) and s.get("id")]
+    ta, tb = a.get("theme") or {}, b.get("theme") or {}
+    house = any(ta.get(k) != tb.get(k) for k in HOUSE_FILL)
+    look = any(ta.get(k) != tb.get(k) for k in (*LOOK_FILL, "look", "lookOption"))
+    names = []
+    for s in screens:
+        if before.get(s["id"]) != s or (look and not s.get("ownLook")):
+            names.append(str(s.get("name") or s["id"]))
+    rest = ({k: v for k, v in a.items() if k != "screens"}, {k: v for k, v in b.items() if k != "screens"})
+    main = look or rest[0] != rest[1]
+    every = house or (main and len(names) == len(screens))
+    return {"every": every, "main": main and not every, "screens": [] if every else names}
+
+
+def reach_words(r: dict[str, Any]) -> str:
+    """The reach in words, for the assistant: "After Publish, only Kitchen TV changes." """
+    if r["every"]:
+        return "After Publish, every screen changes."
+    parts = list(r["screens"])
+    if r["main"]:
+        parts.append("the tablets without their own screen")
+    if not parts:
+        return "Publish changes no screen."
+    names = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"After Publish, only {names} {'changes' if len(parts) == 1 and not r['main'] else 'change'}. The other screens stay as they are."
+
+
 def same_but_look(sent: dict[str, Any], draft: dict[str, Any]) -> bool:
     """True when the tablet's project is the draft, with only the look's own values filled in."""
     return _without_fill(sent) == _without_fill(draft)
@@ -99,6 +135,7 @@ def pending(hass: HomeAssistant) -> dict[str, Any]:
         "updated": drafts.data.get("wall_at") or drafts.data.get("updated"),
         "revision": revision,
         "project": project if ready else None,
+        "reach": reach(store.layout, project) if project is not None else None,
     }
 
 

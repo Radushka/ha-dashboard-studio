@@ -151,6 +151,16 @@
           "description": "Allumées ou éteintes."
         }
       }
+    },
+    "lived_in": {
+      "name": "Maison habitée en votre absence",
+      "description": "Démarre ou arrête la soirée habitée maintenant : pendant que tout le monde est sorti après la tombée de la nuit, les lumières suivent une vraie soirée de la famille de la semaine dernière.",
+      "fields": {
+        "on": {
+          "name": "Activée",
+          "description": "Activée pour démarrer, désactivée pour arrêter et tout remettre comme avant."
+        }
+      }
     }
   }
 }

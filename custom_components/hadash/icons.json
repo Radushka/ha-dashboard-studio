@@ -9,6 +9,9 @@
     "holiday_lights": {
       "service": "mdi:string-lights"
     },
+    "lived_in": {
+      "service": "mdi:home-lightbulb-outline"
+    },
     "turn_on_for": {
       "service": "mdi:timer-outline"
     },

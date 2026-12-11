@@ -34,6 +34,7 @@ from .draft import DraftStore
 from .layout import LayoutStore
 from .tvremote import VOICE_ACTIONS as TV_ACTIONS
 from . import settings as studio_settings
+from .wall_publish import reach, reach_words
 
 API_ID = DOMAIN
 API_NAME = "Dashboard Studio"
@@ -100,7 +101,9 @@ Rules:
 6. Good design: few cards, each with room to breathe. Group a room's lights in one room card. Put the
    thermostat, weather and media in the side menu when the screen is small (Fire 7 is 1024 x 600).
 7. After a change, tell the user in one or two short sentences what you changed. When the user talks at a wall
-   tablet, say that this tablet shows it now and that they can say "publish" to put it on every tablet.
+   tablet, say that this tablet shows it now and that they can say "publish" to send it out. Publish changes
+   only the screens the change is for: the save result says which ones ("next"). Name those screens. Never say
+   that it goes to every tablet or all tablets unless "next" says every screen changes.
    Otherwise say that they can press Publish in the studio, or Undo.
 8. Dashboard Studio has its own settings too, such as Morning hello, Screensaver, Rest and wake, Text size,
    Wake word or Language. When the user names something that is not a card or a device, or says it is a
@@ -572,6 +575,13 @@ def _unnumbered(problem: str) -> str:
     return re.sub(r"^(Card|Menu item) \d+ ", r"\1 ", problem)
 
 
+def _next(hass: HomeAssistant, project: dict[str, Any]) -> str:
+    """What to tell the person after a change: where it shows now, and which screens a Publish changes."""
+    store: LayoutStore = hass.data[DOMAIN]
+    return ("The studio preview shows it now, and so does the wall tablet that asked. "
+            + reach_words(reach(store.layout, project)) + " Use these words; never say every tablet unless they say so.")
+
+
 def save_screen(hass: HomeAssistant, screen: str, layout: dict[str, Any], summary: str) -> dict[str, Any]:
     _pro_or_raise(hass)
     project, revision = working_project(hass)
@@ -602,7 +612,7 @@ def save_screen(hass: HomeAssistant, screen: str, layout: dict[str, Any], summar
     if len(json.dumps(project)) > MAX_PROJECT:
         raise AssistantProblem("The layout is too large to save.")
     hass.data[DRAFT].save_from_assistant(project, revision, summary.strip()[:300])
-    return {"saved": True, "warnings": warnings, "next": "The studio preview shows it now, and so does the wall tablet that asked. The tablets change only after Publish."}
+    return {"saved": True, "warnings": warnings, "next": _next(hass, project)}
 
 
 def add_screen(hass: HomeAssistant, name: str, width: int, height: int, copy_from: str | None) -> dict[str, Any]:
@@ -657,7 +667,7 @@ def set_screen_look(hass: HomeAssistant, screen: str, look: str, option: str | N
             entry["ownLook"] = True
         summary = f"{entry.get('name') if entry else 'The house'} now wears the look {look}."
     hass.data[DRAFT].save_from_assistant(project, revision, summary)
-    return {"saved": True, "next": "The studio preview shows it now, and so does the wall tablet that asked. The tablets change only after Publish."}
+    return {"saved": True, "next": _next(hass, project)}
 
 
 # ---------- Studio settings by name ----------
@@ -734,7 +744,7 @@ def change_setting(hass: HomeAssistant, name: str, value: Any, screen: str) -> d
     hass.data[DRAFT].save_from_assistant(project, revision, summary, spot=s.name)
     return {
         "saved": True, "name": s.name, "value": now, "where": s.where,
-        "next": "The studio opens this setting and shows it now. The tablets change only after Publish.",
+        "next": "The studio opens this setting and shows it now. " + reach_words(reach(hass.data[DOMAIN].layout, project)),
     }
 
 
@@ -2096,6 +2106,11 @@ class DashboardStudioAPI(llm.API):
                                  VideosTool(), PlayVideoTool(), VideoControlTool(), TvControlTool(), OpenOnScreenTool(),
                                  ShowChartTool()]
         prompt = f"{SHOW_CHART_PROMPT}\n\n{NEWS_PROMPT}\n\n{WEATHER_PROMPT}\n\n{HISTORY_PROMPT}\n\n{BRIEFING_PROMPT}\n\n{VIDEO_PROMPT}\n\n{TV_PROMPT}\n\n{OPEN_PROMPT}"
+        # Calendar events and reminders by voice, for everyone (calendar_tools.py): Home Assistant only reads them.
+        from .calendar_tools import PROMPT as CALENDAR_PROMPT, calendar_tools
+
+        tools += calendar_tools()
+        prompt = f"{prompt}\n\n{CALENDAR_PROMPT}"
         # Spotify by voice, only where Home Assistant has Spotify (spotify.py).
         from .spotify import spotify_players
 

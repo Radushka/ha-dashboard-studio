@@ -151,6 +151,16 @@
           "description": "Encendidas o apagadas."
         }
       }
+    },
+    "lived_in": {
+      "name": "Casa habitada en tu ausencia",
+      "description": "Inicia o detiene ahora la noche habitada: mientras todos están fuera después del anochecer, las luces siguen una noche real de la familia de la semana pasada.",
+      "fields": {
+        "on": {
+          "name": "Activada",
+          "description": "Activada para iniciar, desactivada para detener y dejar todo como estaba."
+        }
+      }
     }
   }
 }

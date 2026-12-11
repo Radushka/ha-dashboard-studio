@@ -151,6 +151,16 @@
           "description": "An oder aus."
         }
       }
+    },
+    "lived_in": {
+      "name": "Bewohnt in Ihrer Abwesenheit",
+      "description": "Startet oder beendet den bewohnten Abend jetzt: Während alle nach Einbruch der Dunkelheit aus dem Haus sind, folgen die Lichter einem echten Abend der Familie aus der letzten Woche.",
+      "fields": {
+        "on": {
+          "name": "Ein",
+          "description": "Ein zum Starten, aus zum Beenden und um alles zurückzustellen."
+        }
+      }
     }
   }
 }

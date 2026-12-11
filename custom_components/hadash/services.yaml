@@ -42,6 +42,13 @@ holiday_lights:
       example: true
       selector:
         boolean:
+lived_in:
+  fields:
+    "on":
+      required: true
+      example: true
+      selector:
+        boolean:
 turn_on_for:
   fields:
     entity_id:

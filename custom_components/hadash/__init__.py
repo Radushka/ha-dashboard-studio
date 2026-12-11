@@ -44,7 +44,10 @@ from .tvpair import async_setup as async_setup_tvpair
 from .reminders import async_setup as async_setup_reminders
 from .timed import async_setup as async_setup_timed
 from .holiday_lights import async_setup as async_setup_holiday_lights
+from .lived_in import async_setup as async_setup_lived_in
 from .vacuum_rooms import async_setup as async_setup_vacuum_rooms
+from .remember import async_setup as async_setup_remember
+from .family_board import async_setup as async_setup_family_board
 from .assistant import async_register as async_register_assistant
 from .autoupdate import AutoUpdater
 from .const import AUTO, DOMAIN, DOORSTEP, DRAFT, PANEL, PHOTO_VIEW, PRO, SATELLITES, SPOTS, TVS, URL_BASE, VERSION, WWW
@@ -77,12 +80,14 @@ _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # Wall tablets as Assist satellites (Pro): one device per tablet, with its satellite and its two voice settings.
 # Guest mode (free): one switch for the whole house (switch.py).
+# Remember this: each memory is a scene in its room (scene.py).
 PLATFORMS = [
     Platform.ASSIST_SATELLITE,
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,
+    Platform.SCENE,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -139,8 +144,15 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_timed(hass)
     # Holiday lights with no setup: festive lights on at sunset and off at bedtime, Advent to 6 January (free).
     await async_setup_holiday_lights(hass)
+    # Lived-in while away: when everyone is out after dark, the lights follow a real evening of the family (free;
+    # the phone's question, shades, the picture of tonight and the summary are Pro).
+    await async_setup_lived_in(hass)
     # Clean this room: which rooms each robot vacuum can clean, for the room pages (free).
     await async_setup_vacuum_rooms(hass)
+    # Remember this: the room as it is now becomes a named memory and a scene; its name brings it back.
+    await async_setup_remember(hass)
+    # Family board: stars for chores, and chores that come back each morning.
+    await async_setup_family_board(hass)
     await async_setup_phones(hass)
     # Guest phone link (free): the guest's phone as a small, safe remote while guest mode is on.
     await async_setup_guest_link(hass)

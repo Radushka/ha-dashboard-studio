@@ -238,6 +238,7 @@ SETTINGS: list[Setting] = [
     _s("Drive time", "Cards", "drive driving car commute traffic travel time leave by when to leave waze route road appointment work calendar place tile",
        tab="screen", note="Add a card of type drive with dashboard_save_screen. Its own settings: calendars, the drive to work (place, be there by, days) and the minutes to get to the car."),
     _s("Energy this week", "Cards", "energy power electricity kwh bill cost money save saving tip meter estimate guess usage consumption where it goes card tile", tab="screen"),
+    _s("Remember this", "Cards", "remember scene memory snapshot save room mood moment lights colors movie night dinner reading cozy bring back voice light print card tile", tab="screen"),
     _s("Video only", "Cards", "youtube video only full whole fill card picture no title clean big", tab="screen", note="The video card's look."),
     _s("Morning routine", "Cards", "morning routine kids school steps wake breakfast teeth leave time to go jacket umbrella spoken voice schedule", tab="screen", pro="routine"),
     _s("Room glow: the room as one picture of its light", "Cards", "room glow light picture dim whole room", tab="screen", note="The room card's glow."),

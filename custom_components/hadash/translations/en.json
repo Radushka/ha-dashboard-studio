@@ -162,6 +162,16 @@
           "description": "On or off."
         }
       }
+    },
+    "lived_in": {
+      "name": "Lived-in while away",
+      "description": "Starts or stops the lived-in evening now: while everyone is out after dark, the lights follow a real evening of the family from last week.",
+      "fields": {
+        "on": {
+          "name": "On",
+          "description": "On to start, off to stop and put everything back."
+        }
+      }
     }
   }
 }
