@@ -161,6 +161,46 @@
           "description": "Activada para iniciar, desactivada para detener y dejar todo como estaba."
         }
       }
+    },
+    "add_notification": {
+      "name": "Añadir una notificación en espera",
+      "description": "Añade una nota a la lista que te espera. Las pantallas muestran una luz suave de espera, y «¿cuáles son mis notificaciones?» la lee. Puede irse sola cuando termina su motivo.",
+      "fields": {
+        "message": {
+          "name": "Mensaje",
+          "description": "Las palabras de la nota, como «El coche está cargado»."
+        },
+        "title": {
+          "name": "Título",
+          "description": "Una palabra pequeña sobre el mensaje en las pantallas, como «Coche»."
+        },
+        "id": {
+          "name": "ID",
+          "description": "Un nombre para esta nota. Una nota nueva con el mismo ID la reemplaza."
+        },
+        "until_entity": {
+          "name": "Hasta que esto cambie",
+          "description": "La nota se va sola cuando esto cambia (o llega al estado de abajo)."
+        },
+        "until_state": {
+          "name": "Hasta este estado",
+          "description": "El estado de la entidad de arriba que termina la nota, como «off»."
+        },
+        "minutes": {
+          "name": "Minutos",
+          "description": "La nota se va tras estos minutos. Sin esto, tras un día."
+        }
+      }
+    },
+    "clear_notification": {
+      "name": "Borrar una notificación en espera",
+      "description": "Quita una nota de la lista por su ID.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "El ID que se dio al añadir la nota."
+        }
+      }
     }
   }
 }

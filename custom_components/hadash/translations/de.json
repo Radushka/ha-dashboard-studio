@@ -161,6 +161,46 @@
           "description": "Ein zum Starten, aus zum Beenden und um alles zurückzustellen."
         }
       }
+    },
+    "add_notification": {
+      "name": "Wartende Benachrichtigung hinzufügen",
+      "description": "Fügt der Liste, die auf dich wartet, eine Notiz hinzu. Die Bildschirme zeigen ein sanftes Warte-Licht, und „Was sind meine Benachrichtigungen?“ liest sie vor. Sie kann von selbst gehen, wenn ihr Grund endet.",
+      "fields": {
+        "message": {
+          "name": "Nachricht",
+          "description": "Die Worte der Notiz, etwa „Das Auto ist voll geladen“."
+        },
+        "title": {
+          "name": "Titel",
+          "description": "Ein kleines Wort über der Nachricht auf den Bildschirmen, etwa „Auto“."
+        },
+        "id": {
+          "name": "ID",
+          "description": "Ein Name für diese Notiz. Eine neue Notiz mit derselben ID ersetzt sie."
+        },
+        "until_entity": {
+          "name": "Bis sich das ändert",
+          "description": "Die Notiz geht von selbst, wenn sich das ändert (oder den Zustand unten erreicht)."
+        },
+        "until_state": {
+          "name": "Bis zu diesem Zustand",
+          "description": "Der Zustand der Entität oben, der die Notiz beendet, etwa „off“."
+        },
+        "minutes": {
+          "name": "Minuten",
+          "description": "Die Notiz geht nach so vielen Minuten. Ohne Angabe nach einem Tag."
+        }
+      }
+    },
+    "clear_notification": {
+      "name": "Wartende Benachrichtigung löschen",
+      "description": "Entfernt eine Notiz anhand ihrer ID von der Liste.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Die ID, die beim Hinzufügen vergeben wurde."
+        }
+      }
     }
   }
 }

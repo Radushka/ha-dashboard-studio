@@ -14,6 +14,17 @@ learning. Each minute it looks for things worth one sentence:
 8. battery: a sensor's battery is low (15% or less). Once a week at most.
 9. wifi: a wall tablet's Wi-Fi signal was weak all day (satellite.py weak_all_day). Cameras and videos stall
    there first, so the line says why. Once a week at most.
+10. note: a note from the family's own automations (the hadash.add_notification action). It can go by itself
+    when its reason ends ("until the car is unplugged").
+11. away (Pro): while you were out, the doorbell rang, a package came or an outside door opened (waiting.py).
+12. weather (Pro): a big change: a storm, strong wind, the first snow, frost tonight, or a much colder, warmer or very
+    hot tomorrow. Once a day each.
+13. update: updates are waiting, by their plain names. Once a week at most.
+14. reminder: a reminder that came and nobody marked done for 30 minutes, and a to-do item with a due time that
+    passed (Home Assistant's to-do lists, in the last day).
+
+Waiting for you (waiting.py): a notice that nobody walked up to is not lost. It waits in this list, every screen
+shows a soft waiting light, and "what are my notifications?" reads the list from any screen or Assist device.
 
 Nothing is sent to phones and no screen talks by itself. When someone walks up to a screen, that screen asks here
 for the most useful notice (claim). When two screens see the person at the same moment, the one that sees them best
@@ -40,19 +51,20 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant, State, callback
-from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.core import Event, HomeAssistant, ServiceCall, State, callback
+from homeassistant.helpers import area_registry as ar, config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SATELLITES, STORAGE_VERSION
+from .const import DOMAIN, PRO, SATELLITES, STORAGE_VERSION
+from .waiting import Away, Ring, updates_note, weather_notes
 
 _LOGGER = logging.getLogger(__name__)
 
 NOTICES = "hadash_notices"
 STORAGE_KEY = "hadash.notices"
-KINDS = ("door", "garage", "rain", "package", "done", "chirp", "power", "battery", "wifi")
+KINDS = ("door", "garage", "rain", "package", "done", "chirp", "power", "note", "reminder", "away", "weather", "battery", "wifi", "update")
 # The order when several fit: safety first, then what needs hands soon, then the rest.
 RANK = {k: i for i, k in enumerate(KINDS)}
 CONTEST_S = 0.6
@@ -67,6 +79,12 @@ RAIN_AHEAD_S = 3 * 3600
 LOW_BATTERY = 15
 START_GRACE_S = 5 * 60
 FORECAST_EVERY_S = 15 * 60
+DAILY_EVERY_S = 60 * 60
+# A note of your own waits a day at most, unless it says otherwise.
+NOTE_KEEP_MIN = 24 * 60
+MAX_NOTES = 20
+MISSED_S = 30 * 60
+TODO_EVERY_S = 10 * 60
 
 PACKAGE = re.compile(r"package_(delivered|stranded|watch|waiting|detected)|parcel|paket|colis|paquete", re.I)
 APPLIANCE = re.compile(r"washer|washing|dryer|dishwasher|laundry|lave|seche|sèche|wasch|trockner|spül|spuel|geschirr|lavadora|secadora|lavavajillas", re.I)
@@ -95,7 +113,20 @@ class Notices:
         self.said: dict[str, float] = {}
         self.pending: list[dict[str, Any]] = []
         self.forecast: list[dict[str, Any]] = []
+        self.daily: list[dict[str, Any]] = []
+        self.units: dict[str, Any] = {}
+        self.weather_now: tuple[Any, Any] = (None, None)
         self._forecast_at = 0.0
+        self._daily_at = 0.0
+        self._todo_at = 0.0
+        # To-do items whose due time passed: (key, text, due).
+        self.todos: list[tuple[str, str, str]] = []
+        # Notes from the family's own automations (hadash.add_notification): id -> note.
+        self.notes: dict[str, dict[str, Any]] = {}
+        # The HA Voice speaker's ring glows while notes wait (Studio, off by default).
+        self.ring_on = False
+        self.away = Away(hass)
+        self.ring = Ring(hass)
         self._last: dict[str, str] = {}
         self._finished: dict[str, float] = {}
         # Chirps a tablet heard: screen -> (when, the room's name).
@@ -114,12 +145,21 @@ class Notices:
         self.rest = {k: float(v) for k, v in data.get("rest", {}).items()}
         now = time.time()
         self.said = {k: float(v) for k, v in data.get("said", {}).items() if now - float(v) < SAID_KEEP_S}
+        self.notes = {k: v for k, v in data.get("notes", {}).items() if isinstance(v, dict)}
+        self.ring_on = bool(data.get("ring", False))
 
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: {"waits": self.waits, "ignored": self.ignored, "rest": self.rest, "said": self.said}, 2)
+        self._store.async_delay_save(
+            lambda: {"waits": self.waits, "ignored": self.ignored, "rest": self.rest, "said": self.said, "notes": self.notes, "ring": self.ring_on}, 2
+        )
 
     def state(self) -> dict[str, Any]:
-        return {"notices": self.pending, "learned": self.learned()}
+        return {"notices": self.pending, "learned": self.learned(), "ring": self.ring_on, "rings": len(self.ring.rings())}
+
+    def _pro(self) -> bool:
+        """Pro or the trial. pro_now(), not state(): state() writes the license store each time."""
+        pro = self.hass.data.get(PRO)
+        return pro is not None and pro.pro_now()
 
     def _tell(self) -> None:
         for listener in list(self._listeners):
@@ -234,6 +274,8 @@ class Notices:
             return bool(APPLIANCE.search(str(data["entity_id"])))
 
         self._unsubs.append(self.hass.bus.async_listen("state_changed", appliance, event_filter=appliances_only))
+        self.away.start()
+        self._unsubs.append(self.away.stop)
 
         @callback
         def on_stop(_event: Event) -> None:
@@ -282,17 +324,62 @@ class Notices:
             try:
                 from .assistant import weather_forecast
 
-                self.forecast = (await weather_forecast(self.hass, None, "hourly")).get("forecast", [])
+                got = await weather_forecast(self.hass, None, "hourly")
+                self.forecast = got.get("forecast", [])
+                self.units = got.get("units") or {}
+                now_w = got.get("now") or {}
+                self.weather_now = (now_w.get("condition"), now_w.get("temperature"))
             except Exception:  # noqa: BLE001 - no weather: no rain notice
                 self.forecast = []
+        if now - self._daily_at > DAILY_EVERY_S and self._pro():
+            self._daily_at = now
+            try:
+                from .assistant import weather_forecast
+
+                self.daily = (await weather_forecast(self.hass, None, "daily")).get("forecast", [])
+            except Exception:  # noqa: BLE001 - no daily forecast: no "colder tomorrow"
+                self.daily = []
+        if now - self._todo_at > TODO_EVERY_S:
+            self._todo_at = now
+            await self._read_todos()
+        self.away.check()
         self.check()
+
+    async def _read_todos(self) -> None:
+        """To-do items with a due time that passed in the last day and are not done."""
+        found: list[tuple[str, str, str]] = []
+        now = dt_util.utcnow()
+        for s in self.hass.states.async_all("todo"):
+            try:
+                got = await self.hass.services.async_call("todo", "get_items", {"entity_id": s.entity_id, "status": "needs_action"}, blocking=True, return_response=True)
+            except Exception:  # noqa: BLE001 - a list that cannot be read is left out
+                continue
+            for item in ((got or {}).get(s.entity_id) or {}).get("items") or []:
+                due = item.get("due")
+                # Only items with a time: a date alone is a day's plan, not a moment that was missed.
+                when = dt_util.parse_datetime(str(due)) if due and "T" in str(due) else None
+                if when is None:
+                    continue
+                when = dt_util.as_utc(when if when.tzinfo else when.replace(tzinfo=dt_util.get_default_time_zone()))
+                if timedelta(minutes=15) <= now - when <= timedelta(days=1):
+                    found.append((f"todo:{s.entity_id}:{item.get('uid') or item.get('summary')}:{when.isoformat()}", str(item.get("summary") or ""), when.isoformat()))
+        self.todos = found
 
     @callback
     def check(self) -> None:
-        found = self.find(dt_util.now())
+        now = dt_util.now()
+        found = self.find(now)
         if found != self.pending:
             self.pending = found
             self._tell()
+        self._glow(now)
+
+    @callback
+    def _glow(self, now: datetime) -> None:
+        """The speaker ring glows while something waits; dimmer at night."""
+        want = self.ring_on and bool(self.pending) and self._pro()
+        if want or self.ring.lit:
+            self.ring.update(want, now.hour >= NIGHT_FROM or now.hour < 7)
 
     def find(self, now: datetime) -> list[dict[str, Any]]:
         """Every notice that fits now, the most useful first. A notice already said is left out."""
@@ -428,8 +515,88 @@ class Notices:
                 week = now.isocalendar()
                 add("wifi", f"wifi:{week[0]}-{week[1]}", weak)
 
+        # 10. Notes of your own. One whose reason ended goes by itself.
+        for nid, note in list(self.notes.items()):
+            if self._note_done(note, t):
+                self.notes.pop(nid, None)
+                self._save()
+                continue
+            add("note", note["key"], [], text=note["text"], **({"title": note["title"]} if note.get("title") else {}))
+
+        # 14. Reminders nobody marked done, and to-do items whose time passed.
+        from .reminders import REMINDERS
+
+        store = self.hass.data.get(REMINDERS)
+        for r in list(store.items) if store is not None else []:
+            due = dt_util.parse_datetime(str(r.get("due") or "")) if r.get("due") else None
+            if r.get("kind") != "note" and due is not None and t - due.timestamp() >= MISSED_S and r.get("text"):
+                add("reminder", f"reminder:{r['id']}:{r['due']}", [], text=str(r["text"]))
+        for key, text, due in self.todos:
+            if text:
+                add("reminder", key, [], text=text, at=due, todo=True)
+
+        # 11. While you were out (Pro).
+        if self.away.note is not None and self._pro():
+            n = {k: v for k, v in self.away.note.items() if not k.startswith("_")}
+            add("away", n.pop("key"), n.pop("things"), **{k: v for k, v in n.items() if k != "kind"})
+
+        # 12. Big weather changes (Pro), in the day.
+        if 7 <= now.hour < 21 and (self.forecast or self.daily) and self._pro():
+            for x in weather_notes(now, self.forecast, self.daily, self.units, *self.weather_now):
+                if not self._resting("weather", x["type"]):
+                    add("weather", f"weather:{x['type']}:{now.date()}", [], **x)
+
+        # 13. Updates waiting, in the day, once a week.
+        if 9 <= now.hour < 21 and not self._resting("update", ""):
+            u = updates_note(self.hass, now)
+            if u is not None:
+                add("update", u["key"], u["things"])
+
         out.sort(key=lambda n: RANK[n["kind"]])
         return out
+
+    def _note_done(self, note: dict[str, Any], t: float) -> bool:
+        if note.get("until") and t > float(note["until"]):
+            return True
+        entity = note.get("until_entity")
+        cur = self.hass.states.get(entity) if entity else None
+        if cur is None:
+            return False
+        if note.get("until_state") is not None:
+            return cur.state == note["until_state"]
+        return note.get("from_state") is not None and cur.state != note["from_state"]
+
+    # Notes of your own (hadash.add_notification).
+
+    def add_note(self, data: dict[str, Any]) -> bool:
+        """A note that waits on the list. False when its reason has already ended."""
+        nid = str(data.get("id") or f"n{int(time.time() * 1000)}")
+        entity, state = data.get("until_entity"), data.get("until_state")
+        cur = self.hass.states.get(entity) if entity else None
+        if cur is not None and state is not None and cur.state == str(state):
+            self.clear_note([nid])
+            return False
+        now = time.time()
+        self.notes.pop(nid, None)
+        while len(self.notes) >= MAX_NOTES:
+            self.notes.pop(next(iter(self.notes)))
+        self.notes[nid] = {
+            "key": f"note:{nid}:{int(now)}",
+            "text": str(data["message"]),
+            "title": str(data.get("title") or ""),
+            "until_entity": entity,
+            "until_state": None if state is None else str(state),
+            "from_state": None if not entity or state is not None else getattr(cur, "state", None),
+            "until": now + 60 * int(data.get("minutes") or NOTE_KEEP_MIN),
+        }
+        self._save()
+        self.check()
+        return True
+
+    def clear_note(self, ids: list[str]) -> None:
+        if any(self.notes.pop(i, None) is not None for i in list(ids)):
+            self._save()
+            self.check()
 
     def _waiting_machine(self) -> State | None:
         """The dishwasher first, then the washer, then the dryer, when it is there and not running."""
@@ -474,17 +641,50 @@ class Notices:
         for i, (_score, fut) in enumerate(contest):
             if not fut.done():
                 fut.set_result(i == best)
-        notice = next((n for n in self.pending if n["key"] == key), None)
-        self.said[key] = time.time()
-        self.pending = [n for n in self.pending if n["key"] != key]
+        self._mark_said([key])
+
+    def read(self, keys: list[str] | None = None) -> list[dict[str, Any]]:
+        """Someone heard the list ("what are my notifications?", or a tap on it): these leave it. None: all."""
+        found = [n for n in self.pending if keys is None or n["key"] in keys]
+        self._mark_said([n["key"] for n in found])
+        for n in found:
+            self.heard(n["key"])
+        return found
+
+    @callback
+    def _mark_said(self, keys: list[str]) -> None:
+        if not keys:
+            return
+        now = time.time()
+        for key in keys:
+            notice = next((n for n in self.pending if n["key"] == key), None)
+            self.said[key] = now
+            self.pending = [n for n in self.pending if n["key"] != key]
+            if notice is None:
+                continue
+            if notice["kind"] == "note":
+                for nid, note in list(self.notes.items()):
+                    if note["key"] == key:
+                        self.notes.pop(nid, None)
+                continue
+            if notice["kind"] == "away":
+                self.away.note = None
+                continue
+            if notice["kind"] in ("weather", "update"):
+                continue
+            self._judge_later(notice)
         self._save()
         self._tell()
-        if notice is not None:
-            before = {x["id"]: self._snapshot(x["id"]) for x in notice["things"]}
-            shown = time.time()
-            notice["_heard"] = False
-            self._shown[key] = notice
-            self._later(f"judge:{key}", JUDGE_S, lambda: self._judge(notice, before, shown))
+        self._glow(dt_util.now())
+
+    def _judge_later(self, notice: dict[str, Any]) -> None:
+        """30 minutes later, was it useful? (see _judge)"""
+        key = notice["key"]
+        before = {x["id"]: self._snapshot(x["id"]) for x in notice["things"]}
+        shown = time.time()
+        notice["_heard"] = False
+        self._shown[key] = notice
+        self._later(f"judge:{key}", JUDGE_S, lambda: self._judge(notice, before, shown))
 
     def heard(self, key: str) -> None:
         """Someone touched the line: it was useful."""
@@ -547,8 +747,30 @@ async def async_setup(hass: HomeAssistant) -> None:
     await notices.async_load()
     hass.data[NOTICES] = notices
     notices.start()
-    for command in (ws_subscribe, ws_claim, ws_heard, ws_stop, ws_forget):
+    for command in (ws_subscribe, ws_claim, ws_heard, ws_stop, ws_forget, ws_read, ws_ring):
         websocket_api.async_register_command(hass, command)
+
+    async def add(call: ServiceCall) -> None:
+        notices.add_note(dict(call.data))
+
+    async def clear(call: ServiceCall) -> None:
+        notices.clear_note(call.data["id"])
+
+    hass.services.async_register(DOMAIN, "add_notification", add, schema=ADD_SCHEMA)
+    hass.services.async_register(DOMAIN, "clear_notification", clear, schema=CLEAR_SCHEMA)
+
+
+ADD_SCHEMA = vol.Schema(
+    {
+        vol.Required("message"): vol.All(cv.string, vol.Length(min=1, max=200)),
+        vol.Optional("title"): vol.All(cv.string, vol.Length(max=40)),
+        vol.Optional("id"): vol.All(cv.string, vol.Length(min=1, max=64)),
+        vol.Optional("until_entity"): cv.entity_id,
+        vol.Optional("until_state"): cv.string,
+        vol.Optional("minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=7 * 24 * 60)),
+    }
+)
+CLEAR_SCHEMA = vol.Schema({vol.Required("id"): vol.All(cv.ensure_list, [cv.string])})
 
 
 # Like Home moments, these work for non-admin logins: wall tablets often use a plain user.
@@ -604,3 +826,24 @@ def ws_stop(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
 def ws_forget(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     hass.data[NOTICES].forget(msg.get("key"))
     connection.send_result(msg["id"], hass.data[NOTICES].state())
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/notices/read", vol.Optional("keys"): vol.Any(None, [str])})
+@callback
+def ws_read(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The list was heard or seen on a screen: these leave it (all of them without keys)."""
+    hass.data[NOTICES].read(msg.get("keys"))
+    connection.send_result(msg["id"], hass.data[NOTICES].state())
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/notices/ring", vol.Required("on"): bool})
+@callback
+def ws_ring(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The Studio: the speaker ring glows while notes wait, or not."""
+    n: Notices = hass.data[NOTICES]
+    n.ring_on = msg["on"]
+    if not n.ring_on:
+        n.ring.off()
+    n._save()
+    n.check()
+    connection.send_result(msg["id"], n.state())

@@ -172,6 +172,46 @@
           "description": "On to start, off to stop and put everything back."
         }
       }
+    },
+    "add_notification": {
+      "name": "Add a waiting notification",
+      "description": "Adds a note to the list that waits for you. Screens show a soft waiting light, and \"what are my notifications?\" reads it. It can go away by itself when its reason ends.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "The words of the note, such as \"The car is fully charged\"."
+        },
+        "title": {
+          "name": "Title",
+          "description": "A small word above the message on screens, such as \"Car\"."
+        },
+        "id": {
+          "name": "ID",
+          "description": "A name for this note. A new note with the same ID takes its place, and Clear a waiting notification removes it."
+        },
+        "until_entity": {
+          "name": "Until this changes",
+          "description": "The note goes away by itself when this changes (or reaches the state below)."
+        },
+        "until_state": {
+          "name": "Until this state",
+          "description": "The state of the entity above that ends the note, such as \"off\"."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "The note goes away after this many minutes. Without it, after one day."
+        }
+      }
+    },
+    "clear_notification": {
+      "name": "Clear a waiting notification",
+      "description": "Removes a note from the waiting list by its ID.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "The ID given when the note was added."
+        }
+      }
     }
   }
 }

@@ -171,6 +171,18 @@ class ProManager:
         used = (dt_util.as_local(seen).date() - dt_util.as_local(start).date()).days
         return max(TRIAL_DAYS - used, 0)
 
+    def pro_now(self) -> bool:
+        """Pro or a trial that runs, like state() but without writing the store (for checks that run every minute)."""
+        if self.license():
+            return True
+        if self.data.get("trial_used"):
+            return False
+        start = dt_util.parse_datetime(self.data.get("trial_start", ""))
+        if start is None:
+            return True
+        seen = max(dt_util.parse_datetime(self.data.get("trial_seen", "")) or dt_util.now(), dt_util.now())
+        return (dt_util.as_local(seen).date() - dt_util.as_local(start).date()).days < TRIAL_DAYS
+
     def trial_ends(self) -> str | None:
         """When the trial ends (local midnight), or None outside a trial. The wall tablets rest the trial's
         moments by themselves at that time, with no new message from Home Assistant."""

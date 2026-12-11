@@ -161,6 +161,46 @@
           "description": "Activée pour démarrer, désactivée pour arrêter et tout remettre comme avant."
         }
       }
+    },
+    "add_notification": {
+      "name": "Ajouter une notification en attente",
+      "description": "Ajoute une note à la liste qui vous attend. Les écrans montrent une douce lumière d'attente, et « quelles sont mes notifications ? » la lit. Elle peut partir d'elle-même quand sa raison prend fin.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "Les mots de la note, comme « La voiture est chargée »."
+        },
+        "title": {
+          "name": "Titre",
+          "description": "Un petit mot au-dessus du message sur les écrans, comme « Voiture »."
+        },
+        "id": {
+          "name": "ID",
+          "description": "Un nom pour cette note. Une nouvelle note avec le même ID la remplace."
+        },
+        "until_entity": {
+          "name": "Jusqu'à ce que ceci change",
+          "description": "La note part d'elle-même quand ceci change (ou atteint l'état ci-dessous)."
+        },
+        "until_state": {
+          "name": "Jusqu'à cet état",
+          "description": "L'état de l'entité ci-dessus qui met fin à la note, comme « off »."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "La note part après ce nombre de minutes. Sans cela, après un jour."
+        }
+      }
+    },
+    "clear_notification": {
+      "name": "Effacer une notification en attente",
+      "description": "Retire une note de la liste par son ID.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "L'ID donné quand la note a été ajoutée."
+        }
+      }
     }
   }
 }

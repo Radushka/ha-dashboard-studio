@@ -38,6 +38,29 @@ SENTENCES: dict[str, list[str]] = {
         "(zeig|zeige) [mir] {what} auf [dem |der |den ] {where}",
         "(muestra|muéstrame|muestrame|pon) {what} en [el |la ] {where}",
     ],
+    # Waiting for you (notices.py, waiting.py): what waits on the list. The same words as the tablets (voiceCommands.ts).
+    "waiting": [
+        "(what are|what're|read [me]|tell me) my notifications",
+        "(do i have|are there|i have|any) [any] [new] notifications",
+        "[what are] [the] notifications",
+        "what did i miss",
+        "anything new",
+        "(quelles sont|lis [moi]|dis [moi]) mes notifications",
+        "[est-ce que] j'ai des notifications",
+        "(qu'est-ce que|qu'est ce que) j'ai (manqué|manque)",
+        "(was sind|lies [mir]|sag [mir]) meine benachrichtigungen [vor]",
+        "habe ich [neue] benachrichtigungen",
+        "was habe ich verpasst",
+        "(cuáles son|cuales son|lee [me]|léeme|leeme|dime) mis notificaciones",
+        "tengo [nuevas] notificaciones",
+        "(qué|que) me (perdí|perdi)",
+    ],
+    "waiting_clear": [
+        "(clear|delete|remove) [all] [my] [the] notifications",
+        "(efface|supprime) [toutes] mes notifications",
+        "(lösche|loesche|entferne) [alle] [meine] benachrichtigungen",
+        "(borra|elimina) [todas] mis notificaciones",
+    ],
     "off": [
         "turn off [the] {where} screen",
         "turn [the] {where} screen off",
@@ -214,10 +237,27 @@ def async_register(hass: HomeAssistant) -> None:
         """ "clean the kitchen": a robot vacuum that knows the room goes there (free)."""
         return await clean_voice(hass, slot(result, "where"), user_input.language)
 
+    from .waiting_words import lang as waiting_lang, reply as waiting_reply, w as waiting_w
+
+    async def waiting(user_input: Any, result: Any) -> str | None:
+        """ "what are my notifications?" from any Assist device (Pro): read the list, the most important first.
+        A wall tablet answers this itself, with the list on its screen (renderer lib/voiceCommands.ts)."""
+        from .notices import NOTICES
+
+        if hass.data[PRO].state()["plan"] == "free":
+            return waiting_w("pro", waiting_lang(user_input.language))
+        return waiting_reply(hass.data[NOTICES].read(None), user_input.language)
+
+    async def waiting_clear(user_input: Any, result: Any) -> str | None:
+        from .notices import NOTICES
+
+        hass.data[NOTICES].read(None)
+        return waiting_w("cleared", waiting_lang(user_input.language))
+
     # A change in Home Assistant's Assist must never stop the dashboards from loading: only the sentences go.
     try:
         manager = get_agent_manager(hass)
-        pairs = [(SENTENCES["show"], show), (SENTENCES["off"], off)]
+        pairs = [(SENTENCES["show"], show), (SENTENCES["off"], off), (SENTENCES["waiting"], waiting), (SENTENCES["waiting_clear"], waiting_clear)]
         pairs += [(VOLUME_SENTENCES[kind], volume(kind)) for kind in ("louder", "quieter", "volume")]
         pairs.append((CLEAN_SENTENCES, clean))
         for sentences, call in pairs:
