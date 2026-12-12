@@ -119,6 +119,10 @@ SETTINGS: list[Setting] = [
     _s("Allow changes on the wall", "Changes on the wall", "arrange move resize hide cards wall tablet lock edit change screen on the tablet hold clock guest",
        path=("wallChanges",), scope="house", kind="choice", default="on", choices={"on": "On", "off": "Off"},
        note="On: a tablet's screen can be arranged on the wall (hold the clock for 3 seconds). Never in guest mode."),
+    _s("Light sliders", "Light sliders", "dim dimming dimmer slider stutter steps delay pause upb insteon x10 slow lights follow finger smooth",
+       path=("dimming", "mode"), scope="house", kind="choice", default="auto",
+       choices={"auto": "Automatic", "live": "Follow my finger", "settle": "After a pause"},
+       note="Automatic: UPB, Insteon and X10 lights get one level once the finger rests; the other lights follow the finger."),
     _s("Family homes", "Family homes", "care family parents mom dad grandma elderly aging check on routine quiet morning wellbeing heart share code link another home", pro="care"),
     _s("Follow me", "Follow me", "face person who in front recognition each person screen"),
     _size("Text size", "Text", "textScale", "font size bigger smaller larger", 0.7, 1.8),
@@ -292,6 +296,8 @@ SETTINGS: list[Setting] = [
     _s("Side menu", "Buttons", "menu buttons views navigation", tab="menu", note="The menu list; use dashboard_save_screen."),
     _s("Rooms button", "Buttons", "rooms floors home menu button areas plan", tab="menu",
        note="A menu item of type rooms: it opens the floors and rooms page on the floor where the lights are on."),
+    _s("Page button", "Buttons", "page pages popup pop up custom view tab my own cards menu button second climate thermostat", tab="menu",
+       note="A menu item of type page: page is the id of a screen with page true. popup true opens it over the screen; else it shows in place of the cards. Climate, media, weather and page buttons can be added more than once."),
     _s("Home model", "Home model", "home model floor plan rooms 3d house", tab="home", pro="home"),
 ]
 

@@ -67,7 +67,7 @@ OPTIONAL_ENTITY = {"energy": ("sensor",)}
 HOUSE = ("scenes", "doors", "shades", "family", "air", "calendar", "timer", "logbook", "smart", "home", "note",
          "photo", "webpage", "network", "custom", "lights", "energyuse", "intercom", "drive", "hacard")
 TYPES = {"room", *SINGLE, *OPTIONAL_ENTITY, *HOUSE}
-MENU_TYPES = {"climate", "media", "weather", "status", "shades", "family", "scenes", "voice", "video", "news", "checkup", "cameras", "tv", "rooms"}
+MENU_TYPES = {"page", "climate", "media", "weather", "status", "shades", "family", "scenes", "voice", "video", "news", "checkup", "cameras", "tv", "rooms"}
 LOOKS = {
     "aurora": ("classic", "northern", "sunset", "slate"),
     "monochrome": ("black", "graphite"),
@@ -463,6 +463,8 @@ def check_layout(hass: HomeAssistant, layout: Any, main: bool, own_look: bool = 
             errors.append(f"Menu item {i}: type must be one of {', '.join(sorted(MENU_TYPES))}.")
         elif m["type"] in ("climate", "media", "weather") and not known(m.get("entity")):
             errors.append(f"Menu item {i} ({m['type']}): entity {m.get('entity')!r} does not exist.")
+        elif m["type"] == "page" and not (isinstance(m.get("page"), str) and m["page"]):
+            errors.append(f"Menu item {i} (page): page must be the id of a screen with page true.")
     if layout.get("headerEntity") and not known(layout["headerEntity"]):
         errors.append(f"headerEntity {layout['headerEntity']!r} does not exist.")
 
