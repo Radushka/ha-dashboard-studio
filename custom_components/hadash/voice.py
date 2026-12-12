@@ -321,5 +321,6 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 def ws_answer(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """What the tablet did, as one short sentence for Assist to speak."""
     voice: Voice = hass.data[VOICE]
-    voice.answered(msg["request"], msg["text"][:300])
+    # Short, except a screen's list of timers (timer_tools.py), which is a little JSON.
+    voice.answered(msg["request"], msg["text"][:4000])
     connection.send_result(msg["id"])

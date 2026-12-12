@@ -2111,6 +2111,11 @@ class DashboardStudioAPI(llm.API):
 
         tools += calendar_tools()
         prompt = f"{prompt}\n\n{CALENDAR_PROMPT}"
+        # Timers on every screen and speaker, for everyone (timer_tools.py): "cancel the timer on the Kitchen TV".
+        from .timer_tools import PROMPT as TIMERS_PROMPT, ScreenTimersTool
+
+        tools.append(ScreenTimersTool())
+        prompt = f"{prompt}\n\n{TIMERS_PROMPT}"
         # Spotify by voice, only where Home Assistant has Spotify (spotify.py).
         from .spotify import spotify_players
 
