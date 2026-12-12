@@ -1,0 +1,16 @@
+{
+  "type": "micro",
+  "wake_word": "Computer",
+  "author": "Lukaps",
+  "website": "https://lukaps.com/dashboardstudio/",
+  "model": "computer.tflite",
+  "trained_languages": ["en"],
+  "version": 2,
+  "micro": {
+    "probability_cutoff": 0.985,
+    "feature_step_size": 10,
+    "sliding_window_size": 5,
+    "tensor_arena_size": 36000,
+    "minimum_esphome_version": "2024.7.0"
+  }
+}

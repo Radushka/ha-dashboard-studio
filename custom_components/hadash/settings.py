@@ -27,6 +27,8 @@ WAKE_WORDS = {
     "hey_home_assistant": "Hey Home Assistant",
     "slushai_dom": "Слушай, дом",
     "privet_dom": "Привет, дом",
+    "computer": "Computer",
+    "jarvis": "Jarvis",
     "off": "Off",
 }
 LANGUAGES = {"auto": "Automatic", "en": "English", "fr": "Français", "de": "Deutsch", "es": "Español"}
@@ -189,6 +191,8 @@ SETTINGS: list[Setting] = [
     _voice("Wall commands", "commands", "voice commands timer show me"),
     _voice("Keep listening after an answer", "followOn", "follow up conversation continue"),
     _voice("Speak up when it matters", "speakUp", "proactive announce reminder garage rain"),
+    _s("Look and say", "Talk to the wall", "wake word camera face false wake tv look", path=("voice", "lookFirst"),
+       kind="switch", default=False, pro="voice"),
     _s("Night voice", "Talk to the wall", "quiet soft whisper night volume", path=("voice", "night"), kind="switch", default=True, on_unless_false=True),
     _s("Voice check", "Talk to the wall", "voice assist expose entities what can voice use rooms names"),
     _s("Sounds", "Talk to the wall", "chime beep sound", path=("voice", "sounds"), kind="switch", default=True, on_unless_false=True),
