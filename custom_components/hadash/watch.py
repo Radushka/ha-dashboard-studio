@@ -38,6 +38,7 @@ from homeassistant.auth.models import User
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, PRO, SATELLITES, VERSION
 
@@ -115,12 +116,19 @@ def _first_name(hass: HomeAssistant, user: User) -> str:
     return name.split(" ")[0] if name else ""
 
 
+# A sign this new is "someone is here now"; a room whose newest sign is this much older is likely empty.
+FRESH_S = 120
+STALE_GAP_S = 300
+
+
 @callback
 def room_now(hass: HomeAssistant, user: User) -> tuple[str | None, str]:
     """(area id, how) of the room the person is in now: where a screen or a sensor saw them last.
 
-    how: "you" (a screen knows it is this person), "only" (the only room with someone in it, or the newest one),
-    "away" (the person is out), "" (not known). Free homes get (None, "") and the watch answers itself.
+    how: "you" (a screen knows it is this person), "only" (the only room with someone in it),
+    "fresh" (the one room with a sign in the last two minutes, the others much older), "guess" (several
+    rooms have someone and none knows it is this person: the newest one, shown but never used to answer out loud
+    or to aim the question), "away" (the person is out), "" (not known). Free homes get (None, "") and the watch answers itself.
     """
     if not _pro(hass):
         return None, ""
@@ -138,14 +146,34 @@ def room_now(hass: HomeAssistant, user: User) -> tuple[str | None, str]:
         return max(mine, key=lambda r: _last_sign(rooms, r.area)).area, "you"
     if not on:
         return None, ""
-    return max(on, key=lambda r: _last_sign(rooms, r.area)).area, "only"
+    if len(on) == 1:
+        return on[0].area, "only"
+    # Someone just moved in one room, and the others only have old signs (an Ecobee stays "occupied" long after
+    # people leave): the fresh room is sure enough.
+    signs = sorted(((_last_sign(rooms, r.area), r.area) for r in on), reverse=True)
+    now = time.monotonic()
+    if now - signs[0][0] <= FRESH_S and signs[0][0] - signs[1][0] >= STALE_GAP_S:
+        return signs[0][1], "fresh"
+    return signs[0][1], "guess"
 
 
 def _last_sign(rooms: Any, area: str) -> float:
-    """The newest sign of someone in the room: a screen's look, touch or voice, or a motion sensor on now."""
+    """The newest sign of someone in the room: a screen's look, touch or voice, or when a motion sensor came on.
+
+    A sensor that is on counts from the moment it turned on, not as "now", and a motion sensor that went off
+    counts until the moment it went off: one that stays on for hours (or one whose "on"
+    means nobody, such as a zone named "no presence") must not win over a room where someone just moved.
+    """
     newest = max((s.sign_at for name, s in rooms.screens.items() if rooms.area_of(name) == area), default=-1e9)
-    if any(x.state == "on" for x in rooms.sensors(area)):
-        newest = time.monotonic()
+    now, wall_now = time.monotonic(), dt_util.utcnow()
+    for x in rooms.sensors(area):
+        ago = max(0.0, (wall_now - x.last_changed).total_seconds())
+        if x.state == "on":
+            # On: someone was there when it came on (an occupancy sensor such as an Ecobee then stays on long after).
+            newest = max(newest, now - ago)
+        elif x.state == "off" and x.attributes.get("device_class") == "motion":
+            # A motion sensor that just went off saw someone until that moment.
+            newest = max(newest, now - ago)
     return newest
 
 
@@ -342,6 +370,9 @@ class WatchHomeView(HomeAssistantView):
         hass: HomeAssistant = request.app["hass"]
         user: User = request["hass_user"]
         area, how = room_now(hass, user)
+        # A guess is not shown as the room: the watch and the iPhone then answer themselves.
+        if how == "guess":
+            area = None
         wall = wall_in(hass, area) if area else None
         return _json(
             {
@@ -399,9 +430,12 @@ class WatchAskView(HomeAssistantView):
             area, how = picked, "picked"
         else:
             area, how = room_now(hass, user)
+        # Several rooms have someone and none knows it is you: no wall speaks and no room is assumed, so "lights
+        # off" never turns off the wrong room. The answer comes on the phone or the watch.
+        asked_in = None if how == "guess" else area
         conversation_id = (request.query.get("conversation_id") or "")[:100] or None
         try:
-            out = await ask(hass, user, pcm=pcm, text=text, area=area, conversation_id=conversation_id, answer=answer)
+            out = await ask(hass, user, pcm=pcm, text=text, area=asked_in, conversation_id=conversation_id, answer=answer)
         except TimeoutError:
             return _json({"error": "timeout"}, 504)
         except Exception as err:  # noqa: BLE001

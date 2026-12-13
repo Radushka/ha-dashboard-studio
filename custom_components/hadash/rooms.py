@@ -146,11 +146,20 @@ class Rooms:
         return bool(entry and entry.platform == DOMAIN)
 
     def sensors(self, area: str) -> list[Any]:
-        """The room's own motion, occupancy and presence sensors (not ours)."""
+        """The room's own motion, occupancy and presence sensors (not ours, and not one whose "on" means nobody).
+
+        An Aqara FP2 shared over Matter shows up as occupancy sensors named "FP2 no presence" or "FP2 no fall":
+        "on" there means the room is empty or nobody fell, so it must not keep the room "someone is here".
+        """
+        from .follow import NOT_A_SIGN  # noqa: PLC0415
+
         return [
             s
             for s in self.hass.states.async_all("binary_sensor")
-            if s.attributes.get("device_class") in SIGN_CLASSES and not self._own(s.entity_id) and self.entity_area(s.entity_id) == area
+            if s.attributes.get("device_class") in SIGN_CLASSES
+            and not self._own(s.entity_id)
+            and self.entity_area(s.entity_id) == area
+            and not any(NOT_A_SIGN.search(n) for n in (s.entity_id.split(".", 1)[-1].replace("_", " "), str(s.attributes.get("friendly_name") or "")))
         ]
 
     def _people_home(self) -> list[Any]:
