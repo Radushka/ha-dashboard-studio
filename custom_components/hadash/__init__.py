@@ -41,6 +41,7 @@ from .guest_link import async_setup as async_setup_guest_link
 from .tablet_lock import async_setup as async_setup_tablet_lock
 from .brightness import async_register as async_register_brightness
 from .tvpair import async_setup as async_setup_tvpair
+from .watch import async_setup as async_setup_watch
 from .reminders import async_setup as async_setup_reminders
 from .timed import async_setup as async_setup_timed
 from .holiday_lights import async_setup as async_setup_holiday_lights
@@ -162,6 +163,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async_register_brightness(hass)
     # Studio TV pairs with a QR code instead of a typed token.
     async_setup_tvpair(hass)
+    # Studio Watch: the Apple Watch as ears for the house; it pairs the same way, then asks over plain HTTP.
+    async_setup_watch(hass)
     await async_setup_intercom(hass)
     # Hand gestures (Pro): a camera next to a TV, the hand tracker on the Mac, the dashboard of that place answers.
     await async_setup_gestures(hass)

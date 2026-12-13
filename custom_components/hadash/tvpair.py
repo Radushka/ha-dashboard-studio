@@ -78,10 +78,17 @@ def clean_code(text: Any) -> str:
     return "".join(ch for ch in str(text or "").upper() if ch.isalnum())[:CODE_LEN]
 
 
-def tv_name(text: Any) -> str:
-    """The TV's own name ("Living Room"), kept short and plain."""
+def tv_name(text: Any, kind: str = "tv") -> str:
+    """The TV's own name ("Living Room"), or the watch's ("Radu's Apple Watch"), kept short and plain."""
     name = " ".join(str(text or "").split())[:40]
-    return "".join(ch for ch in name if ch.isprintable()) or "Apple TV"
+    return "".join(ch for ch in name if ch.isprintable()) or ("Apple Watch" if kind == "watch" else "Apple TV")
+
+
+# What pairs this way: Studio TV on an Apple TV, and Studio Watch on an Apple Watch (the same steps, its own words).
+KINDS = {
+    "tv": {"app": "Studio TV", "icon": "mdi:television"},
+    "watch": {"app": "Studio Watch", "icon": "mdi:watch"},
+}
 
 
 class TvPairs:
@@ -117,7 +124,7 @@ class TvPairs:
 
     # ---- The TV's side ----
 
-    def start(self, ip: str, name: str) -> dict[str, Any] | None:
+    def start(self, ip: str, name: str, kind: str = "tv") -> dict[str, Any] | None:
         """A new code, or None when this address asked too often (or too many wait)."""
         self._sweep()
         if len(self.pairs) >= PENDING_MAX or self._count(self._starts, ip, START_MAX, True):
@@ -125,7 +132,7 @@ class TvPairs:
         code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LEN))
         while code in self.pairs:
             code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LEN))
-        pair = {"code": code, "poll": secrets.token_urlsafe(32), "name": name, "ends": time.monotonic() + TTL, "polls": 0, "token": None, "by": None}
+        pair = {"code": code, "poll": secrets.token_urlsafe(32), "name": name, "ends": time.monotonic() + TTL, "polls": 0, "token": None, "by": None, "kind": kind if kind in KINDS else "tv"}
         self.pairs[code] = pair
         return pair
 
@@ -165,19 +172,34 @@ class TvPairs:
             return None
         # Long-lived tokens need a name of their own for each person.
         stamp = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+        kind = KINDS[pair["kind"]]
         refresh = await self.hass.auth.async_create_refresh_token(
             user,
-            client_name=f"Studio TV {pair['name']} ({stamp})",
-            client_icon="mdi:television",
+            client_name=f"{kind['app']} {pair['name']} ({stamp})",
+            client_icon=kind["icon"],
             token_type=TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN,
             access_token_expiration=timedelta(days=TOKEN_DAYS),
         )
         pair["token"] = self.hass.auth.async_create_access_token(refresh)
         pair["by"] = user.name
         # One use: the code cannot be said yes to again, even before the TV picks the token up.
-        self.hass.bus.async_fire(EVENT_PAIRED, {"name": pair["name"], "user_id": user.id})
-        _LOGGER.info("Studio TV %s paired by %s", pair["name"], user.name)
+        self.hass.bus.async_fire(EVENT_PAIRED, {"name": pair["name"], "user_id": user.id, "kind": pair["kind"]})
+        _LOGGER.info("%s %s paired by %s", kind["app"], pair["name"], user.name)
         return pair
+
+
+def qr_rows(text: str) -> list[str] | None:
+    """The QR code of text as rows of "1" (dark) and "0" (light), without the quiet edge. None if it cannot be made.
+
+    PyQRCode is the same library (and version) as Home Assistant's own HomeKit Bridge pairing code.
+    """
+    try:
+        import pyqrcode  # noqa: PLC0415
+
+        return ["".join("1" if dot else "0" for dot in row) for row in pyqrcode.create(text, error="M").code]
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("No QR code for the watch: %s", err)
+        return None
 
 
 def _ip(request: web.Request) -> str:
@@ -198,7 +220,7 @@ def _json(data: dict[str, Any], status: int = 200) -> web.Response:
 
 
 class TvPairStartView(HomeAssistantView):
-    """POST /api/hadash/tv/pair/start {name}: {code, poll, url, expires_in}."""
+    """POST /api/hadash/tv/pair/start {name, kind}: {code, poll, url, expires_in}. kind "watch" for Studio Watch."""
 
     url = f"{PATH}/start"
     name = "hadash:tv:pair:start"
@@ -215,16 +237,27 @@ class TvPairStartView(HomeAssistantView):
         except ValueError:
             body = {}
         pairs: TvPairs = hass.data[PAIRS]
-        pair = pairs.start(_ip(request), tv_name(body.get("name") if isinstance(body, dict) else None))
+        body = body if isinstance(body, dict) else {}
+        kind = body.get("kind") if body.get("kind") in KINDS else "tv"
+        pair = pairs.start(_ip(request), tv_name(body.get("name"), kind), kind)
         if pair is None:
             return _json({"error": "wait"}, 429)
         # The phone opens the address the TV used: it is on the same home network.
         origin = f"{request.url.scheme}://{request.host}"
-        return _json({"code": pair["code"], "poll": pair["poll"], "url": f"{origin}{PATH}?code={pair['code']}", "expires_in": TTL})
+        url = f"{origin}{PATH}?code={pair['code']}"
+        made = {"code": pair["code"], "poll": pair["poll"], "url": url, "expires_in": TTL}
+        if kind == "watch" and (qr := qr_rows(url)):
+            # A watch cannot draw a QR code by itself (no Core Image there): it draws these rows of dark and light.
+            made["qr"] = qr
+        return _json(made)
 
 
 class TvPairPollView(HomeAssistantView):
-    """POST /api/hadash/tv/pair/poll {poll}: 202 while waiting, 200 {token} once, 410 when it ended."""
+    """POST /api/hadash/tv/pair/poll {poll}: 202 while waiting, 200 {token, by, away} once, 410 when it ended.
+
+    away is the https address away from home (Home Assistant Link or the house's own), for a watch that talks to
+    the house from the street too; the TV stays at home and leaves it.
+    """
 
     url = f"{PATH}/poll"
     name = "hadash:tv:pair:poll"
@@ -245,7 +278,9 @@ class TvPairPollView(HomeAssistantView):
             return _json({"error": "bad"}, 400)
         state, pair = hass.data[PAIRS].poll(key)
         if state == "done":
-            return _json({"token": pair["token"], "by": pair["by"]})
+            from .websocket import secure_url  # noqa: PLC0415
+
+            return _json({"token": pair["token"], "by": pair["by"], "away": secure_url(hass)})
         if state == "waiting":
             return _json({"waiting": True}, 202)
         if state == "busy":
@@ -284,7 +319,7 @@ class TvPairApproveView(HomeAssistantView):
         pair = request.app["hass"].data[PAIRS].find(request.query.get("code", ""), _ip(request))
         if pair is None:
             return _json({"error": "ended"}, 410)
-        return _json({"name": pair["name"], "expires_in": max(0, round(pair["ends"] - time.monotonic()))})
+        return _json({"name": pair["name"], "kind": pair["kind"], "expires_in": max(0, round(pair["ends"] - time.monotonic()))})
 
     async def post(self, request: web.Request) -> web.Response:
         if (refused := self._refused(request)) is not None:
@@ -300,7 +335,7 @@ class TvPairApproveView(HomeAssistantView):
         pair = await request.app["hass"].data[PAIRS].approve(code, user, _ip(request))
         if pair is None:
             return _json({"error": "ended"}, 410)
-        return _json({"ok": True, "name": pair["name"]})
+        return _json({"ok": True, "name": pair["name"], "kind": pair["kind"]})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/tv/pair/check", vol.Required("code"): str})
@@ -316,7 +351,7 @@ def ws_tv_pair_check(hass: HomeAssistant, connection: websocket_api.ActiveConnec
     if pair is None:
         connection.send_error(msg["id"], "ended", "That code is wrong or ended. The TV shows a new one.")
         return
-    connection.send_result(msg["id"], {"name": pair["name"], "expires_in": max(0, round(pair["ends"] - time.monotonic()))})
+    connection.send_result(msg["id"], {"name": pair["name"], "kind": pair["kind"], "expires_in": max(0, round(pair["ends"] - time.monotonic()))})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/tv/pair/approve", vol.Required("code"): str})
@@ -336,7 +371,7 @@ async def ws_tv_pair_approve(hass: HomeAssistant, connection: websocket_api.Acti
     if pair is None:
         connection.send_error(msg["id"], "ended", "That code is wrong or ended. The TV shows a new one.")
         return
-    connection.send_result(msg["id"], {"name": pair["name"]})
+    connection.send_result(msg["id"], {"name": pair["name"], "kind": pair["kind"]})
 
 
 def async_setup(hass: HomeAssistant) -> None:

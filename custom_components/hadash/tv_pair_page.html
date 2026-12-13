@@ -13,6 +13,12 @@
   main { width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 28px 24px; text-align: center; }
   .tv { width: 72px; height: 52px; margin: 0 auto 18px; border: 4px solid var(--text); border-radius: 10px; position: relative; }
   .tv::after { content: ""; position: absolute; left: 50%; bottom: -14px; width: 26px; height: 4px; margin-left: -13px; background: var(--text); border-radius: 2px; }
+  /* Studio Watch: a round face in a band, its one light on. */
+  .watch { width: 50px; height: 60px; margin: 0 auto 26px; border: 4px solid var(--text); border-radius: 16px; position: relative; }
+  .watch::before, .watch::after { content: ""; position: absolute; left: 9px; width: 24px; height: 12px; background: var(--text); opacity: .35; }
+  .watch::before { top: -16px; border-radius: 6px 6px 0 0; }
+  .watch::after { bottom: -16px; border-radius: 0 0 6px 6px; }
+  .watch i { position: absolute; inset: 16px 13px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
   h1 { font-size: 24px; margin: 0 0 8px; }
   p { margin: 0 0 18px; color: var(--soft); }
   .code { font: 600 22px/1 ui-monospace, Menlo, monospace; letter-spacing: 3px; margin: 0 0 22px; }
@@ -24,7 +30,7 @@
 </head>
 <body>
 <main>
-  <div class="tv" aria-hidden="true"></div>
+  <div class="tv" id="mark" aria-hidden="true"></div>
   <h1 id="title">Studio TV</h1>
   <p id="say">One moment…</p>
   <div class="code" id="code" hidden></div>
@@ -41,6 +47,12 @@
   const pairCode = (back ? q.get("state") : q.get("code") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
   const clientId = location.origin + "/";
   let token = null;
+  // What waits for the yes: an Apple TV (Studio TV) or an Apple Watch (Studio Watch). The words follow it.
+  let kind = "tv";
+  const W = {
+    tv: { app: "Studio TV", device: "TV", ask: (n) => `Show your home on ${n}?`, can: "This TV can then see and switch your lights, cameras and music, like you.", yes: "Show my home on this TV", done: (n) => `${n} shows your home in a moment. You can close this page.` },
+    watch: { app: "Studio Watch", device: "watch", ask: (n) => `Talk to your home from ${n}?`, can: "This watch can then ask your home for anything you can ask by voice, like you.", yes: "Use my home on this watch", done: (n) => `${n} is ready. Raise your wrist and talk. You can close this page.` },
+  };
   let ownRefresh = null;
 
   function show(title, text, buttons) {
@@ -96,7 +108,7 @@
 
   function ended(status) {
     if (status === 429) show("Wait a few minutes", "Too many wrong codes were tried from this phone.", false);
-    else show("This code ended", "The TV shows a new code. Scan that one.", false);
+    else show("This code ended", `The ${W[kind].device} shows a new code. Scan that one.`, false);
   }
 
   async function run() {
@@ -118,7 +130,13 @@
     const check = await api("GET");
     if (check.status === 401) { if (!back) signIn(); else show("Sign-in did not work", "Scan the code on the TV again.", false); return; }
     if (check.status !== 200) { ended(check.status); await letGo(); return; }
-    show(`Show your home on ${check.data.name}?`, "This TV can then see and switch your lights, cameras and music, like you. You can remove it any time in your Home Assistant profile, under Long-lived access tokens.", true);
+    kind = W[check.data.kind] ? check.data.kind : "tv";
+    const w = W[kind];
+    document.title = w.app;
+    $("mark").className = kind;
+    if (kind === "watch") $("mark").innerHTML = "<i></i>";
+    $("yes").textContent = w.yes;
+    show(w.ask(check.data.name), `${w.can} You can remove it any time in your Home Assistant profile, under Long-lived access tokens.`, true);
     $("code").textContent = pairCode.slice(0, 4) + " " + pairCode.slice(4);
     $("code").hidden = false;
   }
@@ -127,7 +145,7 @@
     $("yes").disabled = true;
     const r = await api("POST", { code: pairCode });
     $("code").hidden = true;
-    if (r.status === 200) show("Done", `${r.data.name} shows your home in a moment. You can close this page.`, false);
+    if (r.status === 200) show("Done", W[kind].done(r.data.name), false);
     else ended(r.status);
     await letGo();
   };
