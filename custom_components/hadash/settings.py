@@ -121,7 +121,7 @@ SETTINGS: list[Setting] = [
        note="On: a tablet's screen can be arranged on the wall (hold the clock for 3 seconds). Never in guest mode."),
     _s("Light sliders", "Light sliders", "dim dimming dimmer slider stutter steps delay pause upb insteon x10 slow lights follow finger smooth",
        path=("dimming", "mode"), scope="house", kind="choice", default="auto",
-       choices={"auto": "Automatic", "live": "Follow my finger", "settle": "After a pause"},
+       choices={"auto": "Automatic", "live": "Follow my finger", "settle": "After a pause", "release": "When I let go"},
        note="Automatic: UPB, Insteon and X10 lights get one level once the finger rests; the other lights follow the finger."),
     _s("Family homes", "Family homes", "care family parents mom dad grandma elderly aging check on routine quiet morning wellbeing heart share code link another home", pro="care"),
     _s("Follow me", "Follow me", "face person who in front recognition each person screen"),
