@@ -215,6 +215,29 @@ def at_home(hass: HomeAssistant, request: web.Request) -> bool:
     return local and not is_cloud_connection(hass)
 
 
+async def phone_origin(hass: HomeAssistant, request: web.Request, origin: str) -> str:
+    """Where the phone opens a watch's QR code. The phone's camera often cannot open homeassistant.local, and it
+    may be off the home Wi-Fi: the https address away from home works everywhere, else the house's number address."""
+    from .websocket import secure_url  # noqa: PLC0415
+
+    if away := secure_url(hass):
+        return away.rstrip("/")
+    host = (request.host or "").rsplit(":", 1)[0].strip("[]")
+    try:
+        ip_address(host)
+        return origin
+    except ValueError:
+        pass
+    try:
+        from homeassistant.components.network import async_get_source_ip  # noqa: PLC0415
+
+        ip = await async_get_source_ip(hass)
+    except Exception:  # noqa: BLE001 - no network component: keep the address the watch used
+        return origin
+    port = request.url.port or getattr(getattr(hass, "http", None), "server_port", None) or 8123
+    return f"{request.url.scheme}://{ip}:{port}" if ip else origin
+
+
 def _json(data: dict[str, Any], status: int = 200) -> web.Response:
     return web.json_response(data, status=status, headers=_HEADERS)
 
@@ -244,6 +267,8 @@ class TvPairStartView(HomeAssistantView):
             return _json({"error": "wait"}, 429)
         # The phone opens the address the TV used: it is on the same home network.
         origin = f"{request.url.scheme}://{request.host}"
+        if kind == "watch":
+            origin = await phone_origin(hass, request, origin)
         url = f"{origin}{PATH}?code={pair['code']}"
         made = {"code": pair["code"], "poll": pair["poll"], "url": url, "expires_in": TTL}
         if kind == "watch" and (qr := qr_rows(url)):
