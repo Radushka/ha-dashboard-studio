@@ -296,8 +296,10 @@ SETTINGS: list[Setting] = [
     _s("Side menu", "Buttons", "menu buttons views navigation", tab="menu", note="The menu list; use dashboard_save_screen."),
     _s("Rooms button", "Buttons", "rooms floors home menu button areas plan", tab="menu",
        note="A menu item of type rooms: it opens the floors and rooms page on the floor where the lights are on."),
-    _s("Page button", "Buttons", "page pages popup pop up custom view tab my own cards menu button second climate thermostat", tab="menu",
-       note="A menu item of type page: page is the id of a screen with page true. popup true opens it over the screen; else it shows in place of the cards. Climate, media, weather and page buttons can be added more than once."),
+    _s("Custom button", "Buttons", "custom button page pages popup pop up subview sub view tab my own cards icon mdi live line menu button second climate thermostat", tab="menu",
+       note="A menu item of type page: page is the id of a screen with page true. opens is view (a full subview), popup or here (in place of the cards); older items use popup true. icon is one of ours or mdi:name with iconPath (the SVG path). show is an entity whose state the button shows. Climate, media, weather and page buttons can be added more than once."),
+    _s("More pages", "Buttons", "more pages extra page swipe subview sub view after weather cameras climate media room strip", tab="menu",
+       note="theme.views.<view>.pages: ids of screens with page true that follow a full view (weather, thermostat, media, room, cameras, status...). A swipe goes through the view, its pages, then the next menu view."),
     _s("Home model", "Home model", "home model floor plan rooms 3d house", tab="home", pro="home"),
 ]
 

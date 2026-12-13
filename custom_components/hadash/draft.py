@@ -154,10 +154,17 @@ class DraftStore:
         return lambda: self._listeners.discard(listener)
 
 
+STUDIO_ONLY = ("days", "pages")
+
+
 def set_view(doc: dict[str, Any], view: str, layout: dict[str, Any] | None) -> None:
     """Sets one view's choices in a layout's house look (theme.views), or removes them when layout is empty."""
     theme = doc.setdefault("theme", {})
     views = dict(theme.get("views") or {})
+    # A long press on the wall changes only sections and tiles: the studio's own choices (how many days, the
+    # view's extra pages) stay as they were.
+    kept = {k: v for k, v in (views.get(view) or {}).items() if k in STUDIO_ONLY}
+    layout = {**kept, **(layout or {})}
     if layout:
         views[view] = copy.deepcopy(layout)
     else:
