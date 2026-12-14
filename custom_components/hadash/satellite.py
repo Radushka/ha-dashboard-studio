@@ -269,6 +269,16 @@ class Satellites:
     def connect(self, tablet_id: str, name: str, model: str, listen: bool, send: Callable[[dict[str, Any]], None]) -> Tablet:
         tablet = self.tablets.get(tablet_id)
         if tablet is None:
+            # The same screen name on a tablet that is not here: most likely the same iPad or tablet, whose app lost
+            # its tablet id (its web storage was cleared). The old device then stays "unavailable" with no reason
+            # (Martin, 14 Dec 2026). One line in the log says so.
+            twins = [t for t in self.tablets.values() if name and t.name == name and not t.connected]
+            if twins:
+                _LOGGER.warning(
+                    "Wall tablet %s: joined as a new device. An older device with this name is not connected and stays "
+                    "unavailable; if it is the same tablet, that older device can be deleted",
+                    name,
+                )
             tablet = self.tablets[tablet_id] = Tablet(tablet_id, name, model, listen)
             self._save()
             if self.entry is not None:
