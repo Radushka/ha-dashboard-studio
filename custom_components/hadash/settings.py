@@ -176,7 +176,7 @@ SETTINGS: list[Setting] = [
        on_unless_false=True, needs=("rest",)),
     _s("Dim to", "Rest and wake", "dim dimmer dimming brightness bright level low light backlight percent night soft glow",
        path=("rest", "dim"), kind="size", default=0, low=0, high=0.6, needs=("rest",),
-       note="0: the screen goes dark when it rests. 5% to 60%: it dims to this share of full brightness instead, and the dashboard stays readable."),
+       note="0: the screen goes dark when it rests. 1% to 60%: it dims to this share of full brightness instead, and the dashboard stays readable."),
     _s("Go dark at night", "Rest and wake", "bedroom night dark dim", path=("rest", "darkAtNight"), kind="switch", default=False, needs=("rest",),
        note="Only with Dim to above 0: dim in the day, fully dark in the night hours."),
     _s("Sleep in the day when nobody is near", "Rest and wake", "away idle nobody"),
