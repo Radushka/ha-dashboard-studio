@@ -1866,7 +1866,9 @@ class OpenOnScreenTool(llm.Tool):
 TV_PROMPT = (
     "The TV itself and its apps (Netflix, YouTube, Apple TV, Prime Video...) are worked with tv_control: pause, "
     "resume, skip (seconds, negative to go back), louder, quieter, volume (level 0 to 100), mute, unmute, turn_on, "
-    "turn_off, home, back, show_remote (opens the TV's touch pad remote on the tablet the person talks to). "
+    "turn_off, home, back, show_remote (opens the TV's touch pad remote on the tablet the person talks to), "
+    "watch (what: a channel like CNN, an app like Fibe TV or Prime Video, 'news', or left out for the last "
+    "channel; for 'let's watch CNN', 'put on some news', 'turn on the TV where I was'). "
     "Use video_control only for a video in the dashboard's own player. Leave tv out unless the person names a TV; "
     "then the TV tile of their screen, or the TV that plays, is used. A volume word without a TV name (louder, "
     "quieter, volume 30, mute) also goes to tv_control with tv left out: it changes the music or speaker that plays "
@@ -1878,7 +1880,8 @@ VOLUME_ACTIONS = ("louder", "quieter", "volume", "mute", "unmute")
 
 
 async def tv_control(
-    hass: HomeAssistant, device_id: str | None, action: str, tv: str | None, seconds: int | None, level: int | None = None
+    hass: HomeAssistant, device_id: str | None, action: str, tv: str | None, seconds: int | None, level: int | None = None,
+    what: str | None = None,
 ) -> dict[str, Any]:
     """Works a TV (any app on it): the TV named, else the TV tile on the screen the person looks at, else the one that plays.
     The volume goes first to what plays in the person's room (music on the kitchen Bose), when no TV is named."""
@@ -1904,11 +1907,21 @@ async def tv_control(
     choices = tv_choices(hass, [here_layout, *layouts] if here_layout else layouts)
     if not choices:
         return {"error": "There is no TV in Home Assistant or on a TV tile."}
-    chosen = pick_tv(hass, choices, here, tv, _tvs_near(hass, device_id))
+    near = _tvs_near(hass, device_id)
+    if action == "watch":
+        # A new channel changes what a TV shows: only the TV named, on this screen, or in this room. Never one
+        # that plays somewhere else in the house.
+        chosen = _watch_tv(hass, choices, here, tv, near)
+    else:
+        chosen = pick_tv(hass, choices, here, tv, near)
     if chosen is None:
         return {"error": "Which TV?", "tvs": [c["name"] for c in choices]}
     if action == "show_remote":
         return await _show_remote(hass, device_id, chosen)
+    if action == "watch":
+        from .tvwatch import watch
+
+        return {**await watch(hass, chosen, what), "tv": chosen["name"]}
     try:
         said = await tv_do(hass, chosen, action, seconds, level)
     except ValueError as err:
@@ -1916,6 +1929,25 @@ async def tv_control(
     except HomeAssistantError as err:
         return {"error": f"The TV did not take it: {err}", "tv": chosen["name"]}
     return {"result": said, "tv": chosen["name"]}
+
+
+def _watch_tv(
+    hass: HomeAssistant, choices: list[dict[str, Any]], here: list[str], name: str | None, near: list[str]
+) -> dict[str, Any] | None:
+    from .tvremote import pick_tv
+
+    if name:
+        named = pick_tv(hass, choices, [], name, [])
+        return named if named and named["name"] and all(
+            w in named["name"].lower() for w in re.findall(r"\w+", name.lower()) if w not in ("tv", "the", "television")
+        ) else None
+    shown = [c for c in choices if c["id"] in here]
+    if len(shown) == 1:
+        return shown[0]
+    close = [c for c in choices if c["id"] in near or c.get("player") in near]
+    if len(close) == 1:
+        return close[0]
+    return choices[0] if len(choices) == 1 else None
 
 
 def _tvs_near(hass: HomeAssistant, device_id: str | None) -> list[str]:
@@ -1960,7 +1992,9 @@ class TvControlTool(llm.Tool):
         "Work a TV and whatever app plays on it (Netflix, YouTube, Apple TV, Prime Video...). action: pause, resume, "
         "skip (seconds: forward, or negative to go back; 30 when left out), louder, quieter, volume (level: 0 to "
         "100), mute, unmute, turn_on, turn_off, home (the TV's home screen), back, show_remote (opens the TV's touch "
-        "pad remote on the screen the person talks to). tv (optional): the TV's name when the person names one. "
+        "pad remote on the screen the person talks to), watch (what: a channel such as CNN or CP24, an app such as "
+        "Fibe TV or Prime Video, 'news', or left out for the last channel). tv (optional): the TV's name when the "
+        "person names one. "
         "Without tv, the volume actions change what plays in the person's room (music on a speaker), else the TV."
     )
     integration = DOMAIN
@@ -1970,6 +2004,7 @@ class TvControlTool(llm.Tool):
             vol.Optional("tv"): str,
             vol.Optional("seconds"): vol.All(vol.Coerce(int), vol.Range(min=-10800, max=10800)),
             vol.Optional("level"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+            vol.Optional("what"): vol.All(str, vol.Length(max=80)),
         }
     )
 
@@ -1980,7 +2015,8 @@ class TvControlTool(llm.Tool):
     async def async_call(self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext) -> Any:
         args = tool_input.tool_args
         data = await tv_control(
-            hass, getattr(llm_context, "device_id", None), args["action"], args.get("tv"), args.get("seconds"), args.get("level")
+            hass, getattr(llm_context, "device_id", None), args["action"], args.get("tv"), args.get("seconds"), args.get("level"),
+            args.get("what"),
         )
         return _Tool._result(data, "error" in data)
 

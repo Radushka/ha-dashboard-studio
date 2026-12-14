@@ -340,7 +340,7 @@ async def fire_tv_now(hass: HomeAssistant, host: str) -> dict[str, Any]:
 
 # Integrations whose players are TVs or TV boxes (as the tile's list).
 TV_PLATFORMS = {"apple_tv", "androidtv", "androidtv_remote", "braviatv", "samsungtv", "roku", "webostv", "philips_js", "vizio", "panasonic_viera", "kodi"}
-VOICE_ACTIONS = ["pause", "resume", "skip", "louder", "quieter", "volume", "mute", "unmute", "turn_on", "turn_off", "home", "back", "show_remote"]
+VOICE_ACTIONS = ["pause", "resume", "skip", "louder", "quieter", "volume", "mute", "unmute", "turn_on", "turn_off", "home", "back", "show_remote", "watch"]
 # The remote's own skip keys, for apps that do not take an exact place.
 _SKIP_KEYS = {
     "apple_tv": ("skip_forward", "skip_backward"),
