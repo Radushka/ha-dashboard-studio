@@ -32,6 +32,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -175,6 +176,9 @@ class Satellites:
         self.heard: collections.deque[dict[str, Any]] = collections.deque(maxlen=HEARD_KEPT)
         # Tablets waiting to become satellites: told when the plan changes or Dashboard Studio has started.
         self._listeners: set[Callable[[], None]] = set()
+        self._wanted: bool | None = None
+        self._drops: list[str] = []
+        self._drops_flush: Callable[[], None] | None = None
         self._store: Store[dict[str, Any]] = Store(hass, 1, SATELLITES_STORAGE_KEY)
         self.care = BatteryCare(self)
 
@@ -221,6 +225,16 @@ class Satellites:
 
     @callback
     def changed(self) -> None:
+        # Every joined tablet is dropped when satellites stop being wanted (the plan, or Dashboard Studio reloading):
+        # one line says so, so drops of all tablets at once have a cause in the log (15 Dec 2026).
+        wanted = self.hass.data[PRO].pro_now() and self.entry is not None
+        joined = sum(1 for t in self.tablets.values() if t.connected)
+        if self._wanted is True and not wanted and joined:
+            _LOGGER.info(
+                "Wall tablets: satellites off for now (%s); %d tablet(s) join again when they are back",
+                "Dashboard Studio is reloading" if self.entry is None else "plan is free", joined,
+            )
+        self._wanted = wanted
         for listener in list(self._listeners):
             listener()
 
@@ -228,6 +242,20 @@ class Satellites:
     def set_entry(self, entry: ConfigEntry | None) -> None:
         self.entry = entry
         self.changed()
+
+    @callback
+    def dropped(self, name: str, why: str, seconds: int) -> None:
+        """A tablet that joined again after a short drop. The drops that come in within 15 seconds make one line, so
+        "all four tablets dropped together" reads as one event with each tablet's reason."""
+        self._drops.append(f"{name} ({why}, back after {seconds} s)")
+        if self._drops_flush is None:
+
+            @callback
+            def flush(_now: Any) -> None:
+                drops, self._drops, self._drops_flush = self._drops, [], None
+                _LOGGER.warning("Wall tablets lost Home Assistant for a moment and joined again: %s", "; ".join(drops[:12]))
+
+            self._drops_flush = async_call_later(self.hass, 15, flush)
 
     @property
     def pro(self) -> bool:
@@ -445,6 +473,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_volume)
     websocket_api.async_register_command(hass, ws_ping)
     websocket_api.async_register_command(hass, ws_trouble)
+    websocket_api.async_register_command(hass, ws_drop)
     websocket_api.async_register_command(hass, ws_heard)
     websocket_api.async_register_command(hass, ws_heard_list)
 
@@ -732,6 +761,25 @@ def ws_trouble(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
     tablet = _tablet(hass, msg["tablet"])
     name = (tablet.name if tablet else "") or msg["name"].strip()[:60] or msg["tablet"][:24]
     _LOGGER.warning("Wall tablet %s: %s", name, msg["what"].strip()[:300])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/satellite/drop",
+        vol.Required("tablet"): str,
+        vol.Required("why"): str,
+        vol.Required("seconds"): vol.All(vol.Coerce(int), vol.Range(min=0, max=86400)),
+    }
+)
+@callback
+def ws_drop(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """A tablet back after a short drop says why it went away (its page's view). A drop of a minute or more is a
+    Home Assistant restart or a network outage, which the log shows by itself: only shorter ones are written."""
+    satellites: Satellites = hass.data[SATELLITES]
+    tablet = _tablet(hass, msg["tablet"])
+    if msg["seconds"] < 60:
+        satellites.dropped((tablet.name if tablet else "") or msg["tablet"][:24], msg["why"].strip()[:80], msg["seconds"])
     connection.send_result(msg["id"])
 
 
