@@ -13,6 +13,7 @@ import asyncio
 import itertools
 import logging
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
@@ -129,11 +130,34 @@ class Wall:
         self.words = {plain(n) for n in [self.screen, *self.names] if n}
 
 
+NOW_MS = 15 * 60
+MAX_NOW_TURNS = 8
+
+
+@dataclass
+class ScreenNow:
+    """What a screen is doing now and its last turns of talk: (when, heard, answer)."""
+
+    doing: list[str]
+    turns: list[tuple[float, str, str]]
+    at: float
+
+    def fresh(self, now: float | None = None) -> ScreenNow | None:
+        now = time.time() if now is None else now
+        turns = [t for t in self.turns if now - t[0] < NOW_MS]
+        # A screen that went quiet for that long has nothing open that still waits either.
+        doing = self.doing if now - self.at < NOW_MS else []
+        return ScreenNow(doing, turns, self.at) if doing or turns else None
+
+
 class Voice:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self.walls: dict[int, Wall] = {}
         self.answers: dict[int, asyncio.Future[str]] = {}
+        # Nabu's short memory of each screen, by its page's websocket (renderer lib/voiceNow.svelte.ts): what is
+        # open now, and what was said there lately. Only in memory; it goes with the connection.
+        self.now: dict[int, ScreenNow] = {}
         self._ids = itertools.count(1)
 
     def match(self, where: str) -> list[Wall]:
@@ -184,6 +208,7 @@ def async_register(hass: HomeAssistant) -> None:
     voice = hass.data[VOICE] = Voice(hass)
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_answer)
+    websocket_api.async_register_command(hass, ws_now)
 
     # The conversation integration keeps sentence triggers even before it has started.
     try:
@@ -323,4 +348,36 @@ def ws_answer(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
     voice: Voice = hass.data[VOICE]
     # Short, except a screen's list of timers (timer_tools.py), which is a little JSON.
     voice.answered(msg["request"], msg["text"][:4000])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/voice/now",
+        vol.Optional("doing", default=[]): vol.All([vol.All(str, vol.Length(max=400))], vol.Length(max=6)),
+        vol.Optional("recent", default=[]): vol.All(
+            [
+                {
+                    vol.Required("ago"): vol.All(vol.Coerce(int), vol.Range(min=0, max=86400)),
+                    vol.Optional("heard", default=""): vol.All(str, vol.Length(max=300)),
+                    vol.Optional("answer", default=""): vol.All(str, vol.Length(max=300)),
+                }
+            ],
+            vol.Length(max=MAX_NOW_TURNS),
+        ),
+    }
+)
+@callback
+def ws_now(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """A screen's short memory: what is open now and what was said there lately. The AI hears it with the next
+    question asked at that screen (assistant.py _now_prompt). Works for non-admin logins, like the layout."""
+    voice: Voice = hass.data[VOICE]
+    now = time.time()
+    key = id(connection)
+    if key not in voice.now:
+        # Forgotten with the connection.
+        connection.subscriptions[f"hadash_now_{key}"] = lambda: voice.now.pop(key, None)
+    doing = [d.strip() for d in msg["doing"] if d.strip()]
+    turns = [(now - t["ago"], t["heard"].strip(), t["answer"].strip()) for t in msg["recent"] if t["heard"].strip()]
+    voice.now[key] = ScreenNow(doing, turns[-MAX_NOW_TURNS:], now)
     connection.send_result(msg["id"])

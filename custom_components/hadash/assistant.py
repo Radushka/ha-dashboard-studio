@@ -1747,6 +1747,44 @@ async def play_video(
     return {"result": said}
 
 
+NOW_PROMPT = (
+    "Short memory of this screen, so that short follow-ups make sense (\"send it\", \"the other one\", \"do that "
+    "again\", \"and the bedroom?\", \"what did I just ask?\"). {doing}{recent}Use it only when the person's words "
+    "follow on from it: never bring up older talk by yourself, and a new question is just a new question."
+)
+MAX_NOW_WORDS = 160
+
+
+def _ago(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    return "just now" if minutes < 1 else "1 minute ago" if minutes == 1 else f"{minutes} minutes ago"
+
+
+def now_prompt(hass: HomeAssistant, connection: int | None) -> str | None:
+    """What a screen is doing now and what was said there lately (voice.py ws_now), for the next answer."""
+    from .voice import VOICE
+
+    voice = hass.data.get(VOICE)
+    found = voice.now.get(connection) if voice and connection else None
+    fresh = found.fresh() if found else None
+    if fresh is None:
+        return None
+    now = time.time()
+    doing = f"Now: {' '.join(fresh.doing)} " if fresh.doing else ""
+    turns = [
+        f'{_ago(now - at)} the person said "{heard[:MAX_NOW_WORDS]}"'
+        + (f' and the answer was "{answer[:MAX_NOW_WORDS]}"' if answer else "")
+        for at, heard, answer in fresh.turns
+    ]
+    recent = f"Said here before, oldest first: {'; '.join(turns)}. " if turns else ""
+    return NOW_PROMPT.format(doing=doing, recent=recent)
+
+
+def _now_prompt(hass: HomeAssistant, llm_context: llm.LLMContext) -> str | None:
+    shown = shown_screen(hass, getattr(llm_context, "device_id", None))
+    return now_prompt(hass, shown[1]) if shown else None
+
+
 WATCHING_PROMPT = (
     'A video plays on this screen now: "{title}". Keep every answer to one short sentence, so the video can go '
     "on; give more only when the person asks for it. To work the video (pause, resume, stop, next, previous, "
@@ -2167,6 +2205,8 @@ class DashboardStudioAPI(llm.API):
             prompt = f"{prompt}\n\n{shown}"
         if watching := _watching_prompt(self.hass, llm_context):
             prompt = f"{prompt}\n\n{watching}"
+        if remembered := _now_prompt(self.hass, llm_context):
+            prompt = f"{prompt}\n\n{remembered}"
         speaker = _speaker_name(self.hass, llm_context)
         if speaker:
             prompt = f"{prompt}\n\n{SPEAKER_PROMPT.format(name=speaker)}"
