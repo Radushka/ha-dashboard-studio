@@ -29,7 +29,8 @@ from typing import TYPE_CHECKING, Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
@@ -96,6 +97,16 @@ def signal_power(tablet: str) -> str:
 HEARD_KEPT = 500
 
 
+# A drop shorter than this is written to the log (a longer one is a restart or an outage, which shows by itself).
+SHORT_DROP_S = 60
+
+
+def _drop_words(drop: dict[str, Any]) -> str:
+    """One tablet in the drop line: its name, the page's reason and what Home Assistant saw, and how long."""
+    why = "; ".join(w for w in (drop["why"], f"Home Assistant saw {drop['seen']}" if drop["seen"] else "") if w)
+    return f"{drop['name']} ({why}, back after {drop['seconds']} s)"
+
+
 class Tablet:
     """One wall tablet: what it told us, and how to reach it while it is connected."""
 
@@ -130,8 +141,10 @@ class Tablet:
         self.plug = ""
         self.care_low = CARE_LOW
         self.care_high = CARE_HIGH
-        # When the tablet went quiet (monotonic seconds); 0 while it is connected.
+        # When the tablet went quiet (monotonic seconds); 0 while it is connected. And how, as Home Assistant saw it:
+        # its connection closed, its page ended the link, or satellites were off for a moment.
         self.gone_at = 0.0
+        self.gone_how = ""
 
     @property
     def connected(self) -> bool:
@@ -177,10 +190,20 @@ class Satellites:
         # Tablets waiting to become satellites: told when the plan changes or Dashboard Studio has started.
         self._listeners: set[Callable[[], None]] = set()
         self._wanted: bool | None = None
-        self._drops: list[str] = []
+        # Short drops waiting for their log line: the tablet's name, how Home Assistant saw it go, the page's own
+        # reason (it tells once it is back, hadash/satellite/drop), and how long it was away.
+        self._drops: list[dict[str, Any]] = []
         self._drops_flush: Callable[[], None] | None = None
         self._store: Store[dict[str, Any]] = Store(hass, 1, SATELLITES_STORAGE_KEY)
         self.care = BatteryCare(self)
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._stop)
+
+    @callback
+    def _stop(self, _event: Event) -> None:
+        """Home Assistant stops: drops still waiting for their line are written now."""
+        if self._drops_flush is not None:
+            self._drops_flush()
+            self._write_drops()
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -245,17 +268,34 @@ class Satellites:
 
     @callback
     def dropped(self, name: str, why: str, seconds: int) -> None:
-        """A tablet that joined again after a short drop. The drops that come in within 15 seconds make one line, so
-        "all four tablets dropped together" reads as one event with each tablet's reason."""
-        self._drops.append(f"{name} ({why}, back after {seconds} s)")
+        """The page's own reason for a short drop, once it is back. It fills in the drop Home Assistant saw itself,
+        or adds one (a page that knows of a drop Home Assistant did not see go)."""
+        for drop in self._drops:
+            if drop["name"] == name and drop["seen"] and not drop["why"]:
+                drop["why"] = why
+                return
+        self._add_drop({"name": name, "seen": "", "why": why, "seconds": seconds})
+
+    @callback
+    def _came_back(self, tablet: Tablet, seconds: int) -> None:
+        """A tablet joined again less than a minute after it went away. Home Assistant writes this itself, so a drop
+        is in the log even when the page cannot say why (Bedroom tablet, 15 Dec 2026: a page that loaded again had
+        forgotten its reason)."""
+        self._add_drop({"name": tablet.name or tablet.id[:24], "seen": tablet.gone_how or "it went away", "why": "", "seconds": seconds})
+
+    def _add_drop(self, drop: dict[str, Any]) -> None:
+        """The drops within 15 seconds make one line, so "all four tablets dropped together" reads as one event with
+        each tablet's reason."""
+        self._drops.append(drop)
         if self._drops_flush is None:
 
-            @callback
-            def flush(_now: Any) -> None:
-                drops, self._drops, self._drops_flush = self._drops, [], None
-                _LOGGER.warning("Wall tablets lost Home Assistant for a moment and joined again: %s", "; ".join(drops[:12]))
+            self._drops_flush = async_call_later(self.hass, 15, callback(lambda _now: self._write_drops()))
 
-            self._drops_flush = async_call_later(self.hass, 15, flush)
+    @callback
+    def _write_drops(self) -> None:
+        drops, self._drops, self._drops_flush = self._drops, [], None
+        if drops:
+            _LOGGER.warning("Wall tablets lost Home Assistant for a moment and joined again: %s", "; ".join(map(_drop_words, drops[:12])))
 
     @property
     def pro(self) -> bool:
@@ -322,18 +362,23 @@ class Satellites:
             tablet.name = name
             self._save()
         tablet.send = send
+        # Only a tablet that went away while Home Assistant ran (not one waiting since a restart).
+        if tablet.gone_how and (away := time.monotonic() - tablet.gone_at) < SHORT_DROP_S:
+            self._came_back(tablet, round(away))
         tablet.gone_at = 0.0
+        tablet.gone_how = ""
         async_dispatcher_send(self.hass, signal_seen(tablet.id))
         return tablet
 
     @callback
-    def disconnect(self, tablet: Tablet, send: Callable[[dict[str, Any]], None]) -> None:
+    def disconnect(self, tablet: Tablet, send: Callable[[dict[str, Any]], None], how: str = "it went away") -> None:
         # A tablet that reconnected already has a new connection; only the one that went away ends.
         if tablet.send is not send:
             return
         tablet.watching = ""
         tablet.send = None
         tablet.gone_at = time.monotonic()
+        tablet.gone_how = how
         if tablet.satellite is not None:
             tablet.satellite.connection_lost()
         async_dispatcher_send(self.hass, signal_seen(tablet.id))
@@ -560,7 +605,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
             tablet.connection = id(connection)
             send({"action": "ready", "device_id": satellites.device_id(tablet)})
         elif not ready and tablet is not None:
-            satellites.disconnect(tablet, send)
+            satellites.disconnect(tablet, send, "satellites were off for a moment")
             tablet = None
             send({"action": "off"})
         elif not ready:
@@ -573,7 +618,10 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     def gone() -> None:
         stop_watching()
         if tablet is not None:
-            satellites.disconnect(tablet, send)
+            # Home Assistant ends every subscription of a connection that closed while they are still listed; a page
+            # that ends this one itself (it unsubscribes) has taken it off the list first.
+            how = "its connection closed" if msg["id"] in connection.subscriptions else "its page ended the link"
+            satellites.disconnect(tablet, send, how)
 
     connection.subscriptions[msg["id"]] = gone
     update()
@@ -778,7 +826,7 @@ def ws_drop(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     Home Assistant restart or a network outage, which the log shows by itself: only shorter ones are written."""
     satellites: Satellites = hass.data[SATELLITES]
     tablet = _tablet(hass, msg["tablet"])
-    if msg["seconds"] < 60:
+    if msg["seconds"] < SHORT_DROP_S:
         satellites.dropped((tablet.name if tablet else "") or msg["tablet"][:24], msg["why"].strip()[:80], msg["seconds"])
     connection.send_result(msg["id"])
 

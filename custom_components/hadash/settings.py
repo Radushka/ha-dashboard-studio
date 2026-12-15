@@ -233,6 +233,8 @@ SETTINGS: list[Setting] = [
     _s("Host to call", "Rental mode", "host phone call number rental"),
     _s("House guide", "Rental mode", "house rules guide how it works quiet hours trash parking instructions"),
     _s("Local picks", "Rental mode", "local places restaurants bakery things to do recommendations"),
+    _s("Booking calendar", "Rental mode", "airbnb vrbo booking calendar ical link remote calendar reservations automatic name phone", pro="rental"),
+    _s("Between guests", "Rental mode", "reset after checkout lights off heat down cleaning cleaner ready host phone arrived left", pro="rental"),
     _s("Checkout list", "Rental mode", "checkout check out tasks list dishes towels windows lights leave"),
     # The PIN lives in Home Assistant (tablet_lock.py), never in a layout, so it is not changed by talking.
     _s("Tablet lock", "Tablet lock", "kiosk lock pin code children kids child guests leave exit settings grown-ups"),

@@ -196,7 +196,12 @@ class DoorOpen:
             self.moments.pop(old.id, None)
         m = Moment(id=secrets.token_urlsafe(9), lock=lock, camera=camera, at=now, wall=wall, doors=self.doors_by(lock))
         self.moments[m.id] = m
-        m.cancel = async_call_later(self.hass, MOMENT_S, lambda _now: self.hass.async_create_task(self._end(m)))
+        # An async function, so Home Assistant runs it on its own loop (a plain lambda runs in a worker thread, where
+        # creating a task is refused, and the message stayed on the phones; 15 Dec 2026).
+        async def later(_now: Any) -> None:
+            await self._end(m)
+
+        m.cancel = async_call_later(self.hass, MOMENT_S, later)
         return m
 
     async def _end(self, m: Moment) -> None:

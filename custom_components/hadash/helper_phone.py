@@ -32,12 +32,25 @@ ASK_AGAIN_SECONDS = 60
 TODAY_MAX = 6
 
 
+# A Fire tablet with the Home Assistant app signed in as an administrator hangs on a wall: anyone there could press
+# Approve or Open on it. Amazon makes no phones, so its maker (or its model, KF...) says so for sure. Nothing is
+# guessed from names: a personal iPad, or a phone with any name, still gets every message (15 Dec 2026).
+
+
+def is_wall_device(data: dict[str, Any]) -> bool:
+    """True for a Fire tablet (made by Amazon), which is a wall screen and never a person's phone."""
+    model = str(data.get("model") or "")
+    maker = str(data.get("manufacturer") or "")
+    return maker.strip().lower() == "amazon" or model.strip().upper().startswith("KF")
+
+
 async def admin_phones(hass: HomeAssistant) -> list[tuple[str, str]]:
-    """(user id, notify service) of every phone with the Home Assistant app signed in as an administrator."""
+    """(user id, notify service) of every phone (or computer) with the Home Assistant app signed in as an
+    administrator. Fire tablets never count, even when they are signed in as an administrator."""
     out: list[tuple[str, str]] = []
     for entry in hass.config_entries.async_entries("mobile_app"):
         user_id, name = entry.data.get("user_id"), entry.data.get("device_name")
-        if not user_id or not name:
+        if not user_id or not name or is_wall_device(entry.data):
             continue
         user = await hass.auth.async_get_user(user_id)
         service = f"mobile_app_{slugify(name)}"

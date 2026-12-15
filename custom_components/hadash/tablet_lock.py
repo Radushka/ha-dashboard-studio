@@ -195,7 +195,12 @@ class TabletLock:
             return same, -1
         a = Ask(id=secrets.token_urlsafe(9), wall=wall, at=now, listeners=[listener])
         self.asks[a.id] = a
-        a.cancel = async_call_later(self.hass, ASK_S, lambda _now: self.hass.async_create_task(self._end(a, "ended")))
+        # An async function, so it runs on Home Assistant's loop (a plain lambda runs in a worker thread, where
+        # creating a task is refused; 15 Dec 2026).
+        async def later(_now: Any) -> None:
+            await self._end(a, "ended")
+
+        a.cancel = async_call_later(self.hass, ASK_S, later)
         phones = await admin_phones(self.hass)
         where = wall or "A tablet"
         data = {
