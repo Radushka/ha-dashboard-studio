@@ -97,14 +97,17 @@ def signal_power(tablet: str) -> str:
 HEARD_KEPT = 500
 
 
-# A drop shorter than this is written to the log (a longer one is a restart or an outage, which shows by itself).
+# A drop the page alone tells of is written when shorter than this: a longer one may be a Home Assistant restart,
+# which shows by itself. A drop Home Assistant saw while it ran is always written, however long (15 Dec 2026: the
+# Bedroom tablet was away 4.5 minutes in a home network outage with no line).
 SHORT_DROP_S = 60
 
 
 def _drop_words(drop: dict[str, Any]) -> str:
     """One tablet in the drop line: its name, the page's reason and what Home Assistant saw, and how long."""
     why = "; ".join(w for w in (drop["why"], f"Home Assistant saw {drop['seen']}" if drop["seen"] else "") if w)
-    return f"{drop['name']} ({why}, back after {drop['seconds']} s)"
+    away = drop["seconds"]
+    return f"{drop['name']} ({why}, back after {f'{round(away / 60)} min' if away >= 120 else f'{away} s'})"
 
 
 class Tablet:
@@ -274,11 +277,13 @@ class Satellites:
             if drop["name"] == name and drop["seen"] and not drop["why"]:
                 drop["why"] = why
                 return
+        if seconds >= SHORT_DROP_S:
+            return
         self._add_drop({"name": name, "seen": "", "why": why, "seconds": seconds})
 
     @callback
     def _came_back(self, tablet: Tablet, seconds: int) -> None:
-        """A tablet joined again less than a minute after it went away. Home Assistant writes this itself, so a drop
+        """A tablet joined again after it went away while Home Assistant ran. Home Assistant writes this itself, so a drop
         is in the log even when the page cannot say why (Bedroom tablet, 15 Dec 2026: a page that loaded again had
         forgotten its reason)."""
         self._add_drop({"name": tablet.name or tablet.id[:24], "seen": tablet.gone_how or "it went away", "why": "", "seconds": seconds})
@@ -295,7 +300,7 @@ class Satellites:
     def _write_drops(self) -> None:
         drops, self._drops, self._drops_flush = self._drops, [], None
         if drops:
-            _LOGGER.warning("Wall tablets lost Home Assistant for a moment and joined again: %s", "; ".join(map(_drop_words, drops[:12])))
+            _LOGGER.warning("Wall tablets lost Home Assistant and joined again: %s", "; ".join(map(_drop_words, drops[:12])))
 
     @property
     def pro(self) -> bool:
@@ -363,8 +368,8 @@ class Satellites:
             self._save()
         tablet.send = send
         # Only a tablet that went away while Home Assistant ran (not one waiting since a restart).
-        if tablet.gone_how and (away := time.monotonic() - tablet.gone_at) < SHORT_DROP_S:
-            self._came_back(tablet, round(away))
+        if tablet.gone_how:
+            self._came_back(tablet, round(time.monotonic() - tablet.gone_at))
         tablet.gone_at = 0.0
         tablet.gone_how = ""
         async_dispatcher_send(self.hass, signal_seen(tablet.id))
@@ -822,12 +827,11 @@ def ws_trouble(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
 )
 @callback
 def ws_drop(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """A tablet back after a short drop says why it went away (its page's view). A drop of a minute or more is a
-    Home Assistant restart or a network outage, which the log shows by itself: only shorter ones are written."""
+    """A tablet back after a drop says why it went away (its page's view). It joins the drop Home Assistant saw itself;
+    one Home Assistant did not see is written only when shorter than a minute (a longer one may be a restart)."""
     satellites: Satellites = hass.data[SATELLITES]
     tablet = _tablet(hass, msg["tablet"])
-    if msg["seconds"] < SHORT_DROP_S:
-        satellites.dropped((tablet.name if tablet else "") or msg["tablet"][:24], msg["why"].strip()[:80], msg["seconds"])
+    satellites.dropped((tablet.name if tablet else "") or msg["tablet"][:24], msg["why"].strip()[:80], msg["seconds"])
     connection.send_result(msg["id"])
 
 
