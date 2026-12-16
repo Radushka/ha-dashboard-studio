@@ -239,6 +239,14 @@ SETTINGS: list[Setting] = [
     # The PIN lives in Home Assistant (tablet_lock.py), never in a layout, so it is not changed by talking.
     _s("Tablet lock", "Tablet lock", "kiosk lock pin code children kids child guests leave exit settings grown-ups"),
     _s("Little hands", "Tablet lock", "kids children door unlock alarm garage grown-up"),
+    # Guard mode (guard.py): turned on only in the studio, on purpose; the tablets that watch are ticked there too.
+    _s("Guard mode", "Guard mode", "guard security away watch camera intruder burglar break in alarm look in empty house",
+       note="While everyone is out, ticked tablets keep watch and the phones get one calm alert. It is turned on only in the Studio."),
+    _s("Start when everyone leaves", "Guard mode", "auto automatic away leave empty", path=("theme", "guard", "auto"), scope="house",
+       kind="switch", default=True, on_unless_false=True),
+    _s("We have pets", "Guard mode", "pets dog cat animal motion sensor false alarm", path=("theme", "guard", "pets"), scope="house",
+       kind="switch", default=False),
+    _s("Tablets that keep watch", "Guard mode", "which tablets cameras rooms bedroom bathroom tick"),
     _s("Style", "Style", "minimal colorful color neutral", path=("theme", "style"), scope="look", kind="choice", default="color",
        choices={"color": "Colorful", "minimal": "Minimal"}),
     _s("Fonts and icons", "Fonts and icons", "font typeface typography"),

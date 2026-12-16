@@ -145,10 +145,13 @@ class TabletLock:
         self.changed()
         return bool(pin) and first
 
-    def check(self, pin: str, wall: str) -> dict[str, Any]:
-        """{ok} for a PIN typed at a screen, or {ok: False, wait: seconds} while that screen must wait."""
+    def check(self, pin: str, wall: str, always: bool = False) -> dict[str, Any]:
+        """{ok} for a PIN typed at a screen, or {ok: False, wait: seconds} while that screen must wait.
+        always: the PIN must be right even while the tablets are open (Guard mode turns off only with it)."""
         now = time.time()
-        if not self.locked:
+        if not self.has_pin:
+            return {"ok": not always}
+        if not self.locked and not always:
             return {"ok": True}
         wait = self._wait.get(wall, 0) - now
         if wait > 0:

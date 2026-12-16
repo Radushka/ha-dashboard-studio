@@ -47,6 +47,7 @@ from .reminders import async_setup as async_setup_reminders
 from .timed import async_setup as async_setup_timed
 from .holiday_lights import async_setup as async_setup_holiday_lights
 from .lived_in import async_setup as async_setup_lived_in
+from .guard import async_setup as async_setup_guard
 from .vacuum_rooms import async_setup as async_setup_vacuum_rooms
 from .remember import async_setup as async_setup_remember
 from .family_board import async_setup as async_setup_family_board
@@ -84,6 +85,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # Guest mode (free): one switch for the whole house (switch.py).
 # Remember this: each memory is a scene in its room (scene.py).
 PLATFORMS = [
+    Platform.ALARM_CONTROL_PANEL,
     Platform.ASSIST_SATELLITE,
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
@@ -149,6 +151,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     # Lived-in while away: when everyone is out after dark, the lights follow a real evening of the family (free;
     # the phone's question, shades, the picture of tonight and the summary are Pro).
     await async_setup_lived_in(hass)
+    # Guard mode: while the house is empty the tablets keep watch, and the phones hear one calm story (free; the
+    # picture in the alert, Look in and voice are Pro).
+    await async_setup_guard(hass)
     # Clean this room: which rooms each robot vacuum can clean, for the room pages (free).
     await async_setup_vacuum_rooms(hass)
     # Remember this: the room as it is now becomes a named memory and a scene; its name brings it back.
