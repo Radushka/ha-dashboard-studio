@@ -55,6 +55,8 @@ from .care import CARE, HEADER_FROM, HEADER_KEY, Care
 _LOGGER = logging.getLogger(__name__)
 
 WINDOW = "hadash_family_window"
+# family_tablet.FAMILY, named here so the two files do not import each other.
+FAMILY_TABLET = "hadash_family_tablet"
 VIEW_URL = "/api/hadash/care/{link_id}/window"
 
 RING_S = 40
@@ -130,6 +132,11 @@ class FamilyWindow:
         for link in self.care.links:
             if link.get("seen"):
                 people.append({"peer": f"l:{link['id']}", "name": link.get("name") or "", "online": f"l:{link['id']}" in self.peers})
+        # Family mode tablets (family_tablet.py): a parents' home with no Home Assistant, on its own line.
+        family = self.hass.data.get(FAMILY_TABLET)
+        for tablet in family.tablets if family else []:
+            if tablet.get("device"):
+                people.append({"peer": f"f:{tablet['id']}", "name": tablet.get("home") or "", "online": f"f:{tablet['id']}" in self.peers})
         c = self.call
         call = None
         if c:
@@ -310,12 +317,19 @@ class FamilyWindow:
             _LOGGER.debug("Family window: send failed", exc_info=True)
 
     def joined(self, peer: Peer) -> None:
+        # A new line for a home that has a call running (a reload, a second tab): the call cannot move to it, so it
+        # ends now, and every camera and microphone here turns off at once.
+        old = self.peers.get(peer.key)
+        if old is not None and old is not peer and self.call and self.call.peer == peer.key:
+            self.end(self.call.id, "lost")
         self.peers[peer.key] = peer
         self._tell()
 
     def left(self, peer: Peer) -> None:
-        if self.peers.get(peer.key) is peer:
-            del self.peers[peer.key]
+        # A line that another one already replaced (a reload, a second tab) leaves its call to the new line.
+        if self.peers.get(peer.key) is not peer:
+            return
+        del self.peers[peer.key]
         if self.call and self.call.peer == peer.key:
             self.end(self.call.id, "lost", tell_peer=False)
         self._tell()
@@ -474,6 +488,9 @@ def ws_call(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     if peer.startswith("h:"):
         home = next((h for h in window.care.homes if f"h:{h['id']}" == peer), None)
         me = (home or {}).get("me") or ""
+    elif peer.startswith("f:") and (family := hass.data.get(FAMILY_TABLET)):
+        tablet = family.get(peer[2:])
+        me = (tablet or {}).get("by") or ""
     if not me:
         me = hass.config.location_name or ""
     connection.send_result(msg["id"], window.start_call(peer, msg["tablet"], me))

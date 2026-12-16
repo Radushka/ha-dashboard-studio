@@ -19,6 +19,7 @@ from homeassistant.helpers.start import async_at_started
 
 from .alarms import async_setup as async_setup_alarms
 from .care import async_setup as async_setup_care
+from .family_tablet import async_setup as async_setup_family_tablet
 from .family_window import async_setup as async_setup_family_window
 from .intercom import async_setup as async_setup_intercom
 from .gestures import async_setup as async_setup_gestures
@@ -183,6 +184,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     # Care (family homes): a calm view of a family member's home, with gentle alerts, and a heart both ways.
     await async_setup_care(hass)
     await async_setup_family_window(hass)
+    # Family mode: a tablet for the parents' home, linked with a family key, not a login (sending is free; the
+    # gentle lines on the family's phones are Pro).
+    await async_setup_family_tablet(hass)
     # Eufy live: one owner for each Eufy camera's video, shared by every screen, and an early wake on a ring.
     await async_setup_eufy_live(hass)
     await async_setup_camera_live(hass)

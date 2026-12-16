@@ -236,6 +236,12 @@ SETTINGS: list[Setting] = [
     _s("Booking calendar", "Rental mode", "airbnb vrbo booking calendar ical link remote calendar reservations automatic name phone", pro="rental"),
     _s("Between guests", "Rental mode", "reset after checkout lights off heat down cleaning cleaner ready host phone arrived left", pro="rental"),
     _s("Checkout list", "Rental mode", "checkout check out tasks list dishes towels windows lights leave"),
+    # Family mode lives in Home Assistant (family_tablet.py), never in a layout, so it is not changed by talking.
+    _s("Family mode", "Family mode", "family parents grandparents mom dad elderly older tablet far away notes photos"),
+    _s("A new family tablet", "Family mode", "set up tablet parents link qr code key"),
+    _s("Reminders with a Done button", "Family mode", "pills medicine reminder done parents"),
+    _s("Their town, for their weather", "Family mode", "parents town city weather"),
+    _s("Forget this tablet", "Family mode", "lost stolen tablet key stop remove family"),
     # The PIN lives in Home Assistant (tablet_lock.py), never in a layout, so it is not changed by talking.
     _s("Tablet lock", "Tablet lock", "kiosk lock pin code children kids child guests leave exit settings grown-ups"),
     _s("Little hands", "Tablet lock", "kids children door unlock alarm garage grown-up"),
