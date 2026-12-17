@@ -125,6 +125,11 @@ class Tablet:
         # Who is probably talking to the tablet (a person entity), and when the tablet said so.
         self.person = ""
         self.person_at = 0.0
+        # Who the voice says is talking (voice_id.py), when, and while it is still worked out: the future.
+        # "" with a time: the voice was heard, and it was nobody the wall knows clearly.
+        self.voice = ""
+        self.voice_at = 0.0
+        self.voice_pending: asyncio.Future[None] | None = None
         # The video that plays on the tablet now (its title), said by the page. Empty: none.
         self.watching = ""
         # The websocket the tablet's page uses now, so the screen it shows can be found (see screen_of_device).
@@ -530,19 +535,39 @@ def async_register(hass: HomeAssistant) -> None:
 
 # A guess of who talks is good for one conversation, not for the rest of the evening.
 PERSON_FRESH_S = 300
+# The voice of the last question: for that question and its follow-ups, not for the next person who walks up.
+VOICE_FRESH_S = 90
+# How long a question waits for its voice to be worked out (it takes about a tenth of a second).
+VOICE_WAIT_S = 1.5
 
 
 @callback
-def speaker_of(hass: HomeAssistant, device_id: str | None) -> str | None:
-    """The person probably talking to the tablet with this device, when the tablet said so a moment ago."""
-    satellites: Satellites | None = hass.data.get(SATELLITES)
-    if not satellites or not device_id or satellites.entry is None:
+def speaker_of(hass: HomeAssistant, device_id: str | None, *, rights: bool = False) -> str | None:
+    """The person probably talking to the tablet with this device: their voice (voice_id.py), or the tablet's
+    guess a moment ago (Follow me, the only person home). rights=True is for anything that decides what someone
+    may do: a voice can be copied, so it never counts there."""
+    tablet = tablet_of(hass, device_id)
+    if tablet is None:
         return None
-    for tablet in satellites.tablets.values():
-        if tablet.person and time.monotonic() - tablet.person_at < PERSON_FRESH_S:
-            if satellites.device_id(tablet) == device_id:
-                return tablet.person
+    now = time.monotonic()
+    if not rights and tablet.voice_at and now - tablet.voice_at < VOICE_FRESH_S:
+        if tablet.voice:
+            return tablet.voice
+    if tablet.person and now - tablet.person_at < PERSON_FRESH_S:
+        return tablet.person
     return None
+
+
+async def speaker_wait(hass: HomeAssistant, device_id: str | None) -> str | None:
+    """speaker_of, after the voice of the question that is being answered is known (at most VOICE_WAIT_S)."""
+    tablet = tablet_of(hass, device_id)
+    pending = tablet.voice_pending if tablet else None
+    if pending is not None and not pending.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(pending), VOICE_WAIT_S)
+        except TimeoutError:
+            pass
+    return speaker_of(hass, device_id)
 
 
 @callback
@@ -647,6 +672,8 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         # Another of Home Assistant's voice assistants (its pipeline id), for another language: a second wake
         # word ("Hey Jarvis") talks with a Russian one. Without it, the tablet's own assistant setting.
         vol.Optional("pipeline"): vol.All(str, vol.Length(min=1, max=64)),
+        # False: do not try to know the voice (guest mode).
+        vol.Optional("voice_id", default=True): bool,
     }
 )
 @websocket_api.async_response
@@ -663,8 +690,16 @@ async def ws_run(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         ears.own_talk(tablet.id)
     if "person" in msg:
         tablet.person, tablet.person_at = msg["person"], time.monotonic()
+    # A new question: the last one's voice never counts for it (guest mode, or a voice not worked out in time).
+    tablet.voice, tablet.voice_at = "", 0.0
 
     audio: asyncio.Queue[bytes] = asyncio.Queue()
+    # The sound Home Assistant heard, for Voice ID (voice_id.py): only while it is answered, never stored.
+    # Not in guest mode, and only when someone taught the wall their voice.
+    from .voice_id import MAX_BYTES, VOICE_ID  # noqa: PLC0415
+
+    voice_id = hass.data.get(VOICE_ID)
+    heard: bytearray | None = bytearray() if msg["voice_id"] and voice_id is not None and voice_id.on else None
 
     @callback
     def on_audio(_hass: HomeAssistant, _connection: websocket_api.ActiveConnection, data: bytes) -> None:
@@ -675,6 +710,8 @@ async def ws_run(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     async def stream() -> AsyncGenerator[bytes]:
         # An empty message ends the sound.
         while chunk := await audio.get():
+            if heard is not None and len(heard) < MAX_BYTES:
+                heard.extend(chunk)
             yield chunk
 
     @callback
@@ -685,7 +722,7 @@ async def ws_run(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     connection.send_result(msg["id"])
     task = hass.async_create_task(
         satellite.run(
-            stream(), send, handler, msg.get("wake_word_phrase"), msg.get("wake_level"), msg["answer"], msg.get("pipeline")
+            stream(), send, handler, msg.get("wake_word_phrase"), msg.get("wake_level"), msg["answer"], msg.get("pipeline"), heard
         ),
         f"{DOMAIN}_satellite_run",
     )

@@ -2156,10 +2156,10 @@ class PlayVideoTool(llm.Tool):
         return _Tool._result(data, "error" in data)
 
 
-def _speaker_name(hass: HomeAssistant, llm_context: llm.LLMContext) -> str | None:
-    from .satellite import speaker_of
+async def _speaker_name(hass: HomeAssistant, llm_context: llm.LLMContext) -> str | None:
+    from .satellite import speaker_wait
 
-    person = speaker_of(hass, getattr(llm_context, "device_id", None))
+    person = await speaker_wait(hass, getattr(llm_context, "device_id", None))
     state = hass.states.get(person) if person else None
     if state is None:
         return None
@@ -2207,7 +2207,7 @@ class DashboardStudioAPI(llm.API):
             prompt = f"{prompt}\n\n{watching}"
         if remembered := _now_prompt(self.hass, llm_context):
             prompt = f"{prompt}\n\n{remembered}"
-        speaker = _speaker_name(self.hass, llm_context)
+        speaker = await _speaker_name(self.hass, llm_context)
         if speaker:
             prompt = f"{prompt}\n\n{SPEAKER_PROMPT.format(name=speaker)}"
         if await _is_admin(self.hass, llm_context):

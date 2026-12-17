@@ -43,6 +43,7 @@ import secrets
 import statistics
 import time
 from typing import Any
+import zoneinfo
 
 from aiohttp import ClientError, WSMsgType, web
 import voluptuous as vol
@@ -101,6 +102,8 @@ CALL_MSGS_PER_S = 40
 CALL_MSG_BYTES = 100_000
 # The page says it is there every CALL_PING_S seconds; a line quiet for CALL_IDLE_S is closed (no aiohttp heartbeat,
 # which leaves a timer behind).
+# The time zone names this system knows (zoneinfo.available_timezones), read once at start.
+_ZONES: frozenset[str] | None = None
 CALL_PING_S = 25
 CALL_IDLE_S = 70
 # Close codes the page knows: 4001 the key was refused (forgotten); 4002 another tab or tablet page took the line.
@@ -491,6 +494,10 @@ class FamilyTablets:
     def zone(self, tablet: dict[str, Any], name: str | None) -> None:
         """The time zone the tablet's page says it is in, kept when it changes and is a real zone."""
         if not name or name == tablet.get("tz") or len(name) >= 64:
+            return
+        # Only names from the zone list read once at start: an unknown name would make Python search for it on
+        # disk, inside the event loop.
+        if _ZONES is not None and name not in _ZONES:
             return
         try:
             real = dt_util.get_time_zone(name) is not None
@@ -1141,6 +1148,8 @@ async def ws_town(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
 
 
 async def async_setup(hass: HomeAssistant) -> None:
+    global _ZONES  # noqa: PLW0603 - read once, then only looked at
+    _ZONES = frozenset(await hass.async_add_executor_job(zoneinfo.available_timezones))
     family = FamilyTablets(hass)
     await family.async_load()
     hass.data[FAMILY] = family

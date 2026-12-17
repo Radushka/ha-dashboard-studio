@@ -280,9 +280,10 @@ def wall_name(hass: HomeAssistant, device_id: str | None) -> str | None:
 
 
 def wall_speaker(hass: HomeAssistant, device_id: str | None) -> str | None:
+    """Who may act here: never from the voice alone (a voice can be copied), see voice_id.py."""
     from .satellite import speaker_of
 
-    return speaker_of(hass, device_id)
+    return speaker_of(hass, device_id, rights=True)
 
 
 async def actor_of(hass: HomeAssistant, llm_context: llm.LLMContext) -> Actor | None:
@@ -1044,14 +1045,21 @@ async def explain(hass: HomeAssistant, name: str, hours: float, only: Callable[[
         when = row.get("when")
         at = dt_util.as_local(dt_util.utc_from_timestamp(when)) if isinstance(when, (int, float)) else None
         cause = None
-        if row.get("context_user_id"):
-            cause = f"{users.get(row['context_user_id'], 'a person')} (by hand or in an app)"
-        elif row.get("context_event_type") == "automation_triggered":
+        # The logbook fills in the user of the parent context too, so an automation a person started
+        # carries their id: look for the automation or script first.
+        if row.get("context_event_type") == "automation_triggered":
             cause = f"the automation \"{row.get('context_name')}\""
-            if row.get("context_source"):
+            from .manual import automation_config, describe
+
+            said = describe(hass, automation_config(hass, str(row.get("context_entity_id") or ""))).get("text")
+            if said:
+                cause += f". It works like this: {said}"
+            elif row.get("context_source"):
                 cause += f", because {row['context_source']}"
         elif row.get("context_event_type") == "script_started":
             cause = f"the script \"{row.get('context_name')}\""
+        elif row.get("context_user_id"):
+            cause = f"{users.get(row['context_user_id'], 'a person')} (by hand or in an app)"
         elif row.get("context_domain"):
             cause = f"{row.get('context_name') or row.get('context_domain')}"
         events.append({
@@ -1090,7 +1098,9 @@ def problems(hass: HomeAssistant) -> dict[str, Any]:
 
 
 def automations(hass: HomeAssistant, text: str | None, automation: str | None) -> dict[str, Any]:
-    """The automations, or one automation's whole setup."""
+    """The automations, or one automation's whole setup, with the home manual's plain sentence for each."""
+    from .manual import describe
+
     component = hass.data.get("automation")
     if automation:
         matches = [automation] if hass.states.get(automation) else [m for m in _find_entity(hass, automation) if m.startswith("automation.")]
@@ -1099,7 +1109,7 @@ def automations(hass: HomeAssistant, text: str | None, automation: str | None) -
         entity = component.get_entity(matches[0]) if component is not None else None
         state = hass.states.get(matches[0])
         return {"entity_id": matches[0], "name": state.name if state else matches[0], "on": bool(state and state.state == "on"),
-                "config": getattr(entity, "raw_config", None)}
+                "says": describe(hass, getattr(entity, "raw_config", None))["text"], "config": getattr(entity, "raw_config", None)}
     want = (text or "").lower()
     out = []
     for state in hass.states.async_all("automation"):
@@ -1107,6 +1117,7 @@ def automations(hass: HomeAssistant, text: str | None, automation: str | None) -
             continue
         last = state.attributes.get("last_triggered")
         out.append({"entity_id": state.entity_id, "name": state.name, "on": state.state == "on",
+                    "says": describe(hass, getattr(component.get_entity(state.entity_id), "raw_config", None) if component is not None else None)["text"],
                     "last_ran": dt_util.as_local(last).strftime("%a %d %b %H:%M") if isinstance(last, datetime) else None})
     return {"automations": out[:60], "count": len(out)}
 

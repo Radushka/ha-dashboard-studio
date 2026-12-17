@@ -51,7 +51,9 @@ from .lived_in import async_setup as async_setup_lived_in
 from .guard import async_setup as async_setup_guard
 from .vacuum_rooms import async_setup as async_setup_vacuum_rooms
 from .remember import async_setup as async_setup_remember
+from .manual import async_setup as async_setup_manual
 from .family_board import async_setup as async_setup_family_board
+from .voice_id import async_setup as async_setup_voice_id
 from .assistant import async_register as async_register_assistant
 from .autoupdate import AutoUpdater
 from .const import AUTO, DOMAIN, DOORSTEP, DRAFT, PANEL, PHOTO_VIEW, PRO, SATELLITES, SPOTS, TVS, URL_BASE, VERSION, WWW
@@ -159,8 +161,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_vacuum_rooms(hass)
     # Remember this: the room as it is now becomes a named memory and a scene; its name brings it back.
     await async_setup_remember(hass)
+    # How this home works (free): the home's own manual in plain words, Why on every device, How do I.
+    await async_setup_manual(hass)
     # Family board: stars for chores, and chores that come back each morning.
     await async_setup_family_board(hass)
+    # Voice ID: the wall knows who is talking (voice_id.py); before the satellites hear anyone.
+    await async_setup_voice_id(hass)
     await async_setup_phones(hass)
     # Guest phone link (free): the guest's phone as a small, safe remote while guest mode is on.
     await async_setup_guest_link(hass)

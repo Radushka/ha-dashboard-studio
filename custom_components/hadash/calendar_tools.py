@@ -161,13 +161,13 @@ class AddReminderTool(llm.Tool):
 
     async def async_call(self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext) -> Any:
         from .reminders import REMINDER_SCHEMA, REMINDERS
-        from .satellite import speaker_of
+        from .satellite import speaker_wait
 
         store = hass.data.get(REMINDERS)
         if store is None:
             return _result({"error": "Reminders are not ready."}, True)
         args = tool_input.tool_args
-        speaker = speaker_of(hass, getattr(llm_context, "device_id", None))
+        speaker = await speaker_wait(hass, getattr(llm_context, "device_id", None))
         whom = args.get("for_person")
         for_person = (speaker if whom in (None, "", "me") else person_named(hass, whom)) or ""
         text = str(args["text"]).strip()[:200]

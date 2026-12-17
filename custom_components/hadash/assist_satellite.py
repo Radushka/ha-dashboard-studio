@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import AsyncIterable, Callable
 from typing import Any
 
@@ -29,7 +31,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, async_get_current_platform
 
 from .const import DOMAIN, PRO, SATELLITES
-from .satellite import SIGNAL_NEW, Satellites, Tablet, signal_seen
+from .satellite import SIGNAL_NEW, VOICE_WAIT_S, Satellites, Tablet, signal_seen
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +82,9 @@ class WallSatellite(AssistSatelliteEntity):
         self._handler = 0
         # The volume for the next announcement only (hadash.announce), 0 to 100.
         self._volume_once: int | None = None
+        # Voice ID (voice_id.py): the sound of this question, and the events held back while its voice is worked out.
+        self._heard: bytearray | None = None
+        self._held: list[dict[str, Any]] | None = None
 
     @property
     def available(self) -> bool:
@@ -134,13 +139,16 @@ class WallSatellite(AssistSatelliteEntity):
         level: float | None,
         answer: bool,
         pipeline: str | None = None,
+        heard: bytearray | None = None,
     ) -> None:
-        """One question from the tablet: its sound goes through Home Assistant's pipeline, the events go back."""
+        """One question from the tablet: its sound goes through Home Assistant's pipeline, the events go back.
+        heard: the sound as it comes, for Voice ID; None when the voice is not to be known."""
         if phrase and not await self._satellites.claim(self._tablet, phrase, level):
             # Another tablet heard the word more clearly, so it is closer: this one stops quietly.
             send({"type": "error", "data": {"code": "duplicate_wake_up_detected", "message": "Another tablet answers"}})
             return
         self._send, self._handler = send, handler
+        self._heard, self._held = heard, None
         # Another language's assistant, when its own wake word was heard; it must still exist.
         self._pipeline = pipeline if pipeline and any(p.id == pipeline for p in async_get_pipelines(self.hass)) else None
         try:
@@ -156,6 +164,7 @@ class WallSatellite(AssistSatelliteEntity):
             if self._send is send:
                 self._send = None
                 self._pipeline = None
+                self._heard = None
 
     def _resolve_pipeline(self) -> str | None:
         """The assistant of this question: another language's one, or the tablet's own setting."""
@@ -171,7 +180,53 @@ class WallSatellite(AssistSatelliteEntity):
             data["runner_data"] = {"stt_binary_handler_id": self._handler}
             # A question from an automation: the tablet shows the words it heard and leaves the rest to it.
             data["question"] = self._ask_question_future is not None
-        send({"type": str(event.type), "data": data, "timestamp": event.timestamp})
+        message = {"type": str(event.type), "data": data, "timestamp": event.timestamp}
+        if self._held is not None:
+            # The voice is still worked out: everything after the words waits, in order.
+            self._held.append(message)
+            return
+        if event.type is PipelineEventType.STT_END and self._heard and (data.get("stt_output") or {}).get("text"):
+            self._know_voice(send, message, bytes(self._heard))
+            return
+        send(message)
+
+    @callback
+    def _know_voice(self, send: Callable[[dict[str, Any]], None], words: dict[str, Any], sound: bytes) -> None:
+        """Who said the words, before the tablet gets them: so "remind me" and "find my phone" are for that person."""
+        from .voice_id import VOICE_ID  # noqa: PLC0415
+
+        store = self.hass.data.get(VOICE_ID)
+        if store is None:
+            send(words)
+            return
+        self._heard = None
+        self._held = held = [words]
+        tablet = self._tablet
+        pending: asyncio.Future[None] = self.hass.loop.create_future()
+        tablet.voice_pending = pending
+
+        async def work() -> None:
+            who = None
+            try:
+                who = await asyncio.wait_for(store.identify(sound), VOICE_WAIT_S)
+            except TimeoutError:
+                _LOGGER.debug("Voice ID took too long on %s", self.entity_id)
+            except Exception:  # noqa: BLE001 - the question goes on without it
+                _LOGGER.exception("Voice ID failed on %s", self.entity_id)
+            if who is not None:
+                tablet.voice, tablet.voice_at = who["person"], time.monotonic()
+                held[0]["data"]["voice_id"] = who
+            else:
+                # Not known in time (or no model): nobody by voice, so the tablet's own guess counts.
+                tablet.voice, tablet.voice_at = "", 0.0
+            if not pending.done():
+                pending.set_result(None)
+            if self._held is held:
+                self._held = None
+            for message in held:
+                send(message)
+
+        self.hass.async_create_task(work(), f"{DOMAIN}_voice_id")
 
     @callback
     def connection_lost(self) -> None:
