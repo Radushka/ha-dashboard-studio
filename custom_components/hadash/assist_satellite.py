@@ -88,7 +88,7 @@ class WallSatellite(AssistSatelliteEntity):
 
     @property
     def available(self) -> bool:
-        return self._tablet.connected and self._satellites.pro
+        return self._tablet.shown and self._satellites.pro
 
     @property
     def supported_features(self) -> AssistSatelliteEntityFeature:

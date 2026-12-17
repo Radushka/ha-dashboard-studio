@@ -23,6 +23,8 @@ class TabletButton(TabletEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         try:
+            if not await self._satellites.reach(self._tablet, f"the {self.action} button"):
+                return
             self._satellites.command(self._tablet, self.action)
         except ConnectionError as err:
             raise HomeAssistantError(str(err)) from err

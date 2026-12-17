@@ -72,6 +72,8 @@ class Volume(TabletEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         try:
+            if not await self._satellites.reach(self._tablet, "a volume change"):
+                return
             self._satellites.set_volume(self._tablet, round(value))
         except ConnectionError as err:
             raise HomeAssistantError(str(err)) from err

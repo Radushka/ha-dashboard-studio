@@ -36,7 +36,7 @@ class TabletEntity(Entity):
 
     @property
     def available(self) -> bool:
-        return self._tablet.connected and self._satellites.pro
+        return self._tablet.shown and self._satellites.pro
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

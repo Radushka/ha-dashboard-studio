@@ -102,6 +102,11 @@ HEARD_KEPT = 500
 # Bedroom tablet was away 4.5 minutes in a home network outage with no line).
 SHORT_DROP_S = 60
 
+# A tablet that went away shows as unavailable only after this many seconds. A Fire TV behind YouTube loses its link
+# for 0.2 s each time its app wakes the page (Kitchen Fire TV, Dec 2026, every 4 minutes all night): that is no reason
+# to make its entities and automations flicker. The drop line in the log still says so.
+AWAY_GRACE_S = 10
+
 
 def _drop_words(drop: dict[str, Any]) -> str:
     """One tablet in the drop line: its name, the page's reason and what Home Assistant saw, and how long."""
@@ -153,10 +158,19 @@ class Tablet:
         # its connection closed, its page ended the link, or satellites were off for a moment.
         self.gone_at = 0.0
         self.gone_how = ""
+        # Shows the tablet as away once the grace time is over (see AWAY_GRACE_S).
+        self.away_timer: Callable[[], None] | None = None
+        # Set while connected: something for the tablet during the grace time waits on it (Satellites.reach).
+        self.back = asyncio.Event()
 
     @property
     def connected(self) -> bool:
         return self.send is not None
+
+    @property
+    def shown(self) -> bool:
+        """Available in Home Assistant: connected, or away for less than AWAY_GRACE_S while Home Assistant runs."""
+        return self.connected or bool(self.gone_how and time.monotonic() - self.gone_at < AWAY_GRACE_S)
 
     def weak_all_day(self, now: float | None = None) -> bool:
         """The Wi-Fi signal was weak through the last day: at least 12 hours of readings, and most of them weak."""
@@ -212,6 +226,10 @@ class Satellites:
         if self._drops_flush is not None:
             self._drops_flush()
             self._write_drops()
+        for tablet in self.tablets.values():
+            if tablet.away_timer is not None:
+                tablet.away_timer()
+                tablet.away_timer = None
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -377,6 +395,10 @@ class Satellites:
             self._came_back(tablet, round(time.monotonic() - tablet.gone_at))
         tablet.gone_at = 0.0
         tablet.gone_how = ""
+        tablet.back.set()
+        if tablet.away_timer is not None:
+            tablet.away_timer()
+            tablet.away_timer = None
         async_dispatcher_send(self.hass, signal_seen(tablet.id))
         return tablet
 
@@ -389,9 +411,20 @@ class Satellites:
         tablet.send = None
         tablet.gone_at = time.monotonic()
         tablet.gone_how = how
+        tablet.back.clear()
         if tablet.satellite is not None:
             tablet.satellite.connection_lost()
         async_dispatcher_send(self.hass, signal_seen(tablet.id))
+        if tablet.away_timer is not None:
+            tablet.away_timer()
+
+        @callback
+        def away(_now: Any) -> None:
+            tablet.away_timer = None
+            async_dispatcher_send(self.hass, signal_seen(tablet.id))
+
+        if not self.hass.is_stopping and self.tablets.get(tablet.id) is tablet:
+            tablet.away_timer = async_call_later(self.hass, AWAY_GRACE_S + 0.5, away)
         for future in list(self.played.values()):
             if not future.done():
                 future.set_result(None)
@@ -399,7 +432,10 @@ class Satellites:
     @callback
     def forget(self, tablet_id: str) -> None:
         """The device was deleted in Home Assistant."""
-        if self.tablets.pop(tablet_id, None) is not None:
+        if (tablet := self.tablets.pop(tablet_id, None)) is not None:
+            if tablet.away_timer is not None:
+                tablet.away_timer()
+                tablet.away_timer = None
             self._save()
 
     @callback
@@ -440,6 +476,26 @@ class Satellites:
         async_dispatcher_send(self.hass, signal_power(tablet.id))
         self.care.check(tablet)
 
+    async def reach(self, tablet: Tablet, what: str) -> bool:
+        """Whether the tablet can be told something now. In the grace time after a drop (it still shows as available)
+        it waits for the tablet to come back, as it nearly always does within a second. Still away when the time is
+        over: one line in the log, and False, so the caller skips it quietly, as Home Assistant skips an unavailable
+        entity: an automation goes on. A tablet that is away and shows so raises ConnectionError, as before."""
+        if tablet.send is not None:
+            return True
+        if not tablet.shown:
+            raise ConnectionError(f"{tablet.name or tablet.id} is not connected")
+        left = AWAY_GRACE_S - (time.monotonic() - tablet.gone_at)
+        try:
+            async with asyncio.timeout(max(0.0, left)):
+                await tablet.back.wait()
+        except TimeoutError:
+            pass
+        if tablet.send is not None:
+            return True
+        _LOGGER.warning("Wall tablet %s: away for a moment, %s skipped", tablet.name or tablet.id[:24], what)
+        return False
+
     @callback
     def set_volume(self, tablet: Tablet, level: int) -> None:
         """Sets the tablet's volume (the Volume number on its device, for example before an announcement)."""
@@ -467,6 +523,8 @@ class Satellites:
 
     async def play(self, tablet: Tablet, command: dict[str, Any]) -> None:
         """Sends something to play, and waits until the tablet has played it."""
+        if not await self.reach(tablet, "a message"):
+            return
         if tablet.send is None:
             raise ConnectionError(f"{tablet.name or tablet.id} is not connected")
         request = next(self._ids)
