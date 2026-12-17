@@ -146,6 +146,16 @@ WORDS: dict[str, dict[str, str]] = {
         "fine": "{home} dice que todo está bien.",
         "title": "Familia",
     },
+    "nl": {
+        "morning": "Een stille ochtend bij {home}. Nog geen teken van leven.",
+        "quiet": "Bij {home} is het al lang stil.",
+        "cold": "Het is koud binnen bij {home}.",
+        "hot": "Het is erg warm binnen bij {home}.",
+        "unreachable": "{home} geeft al een tijdje geen antwoord. Het kan aan het internet liggen.",
+        "clear": "Alles weer goed bij {home}.",
+        "fine": "{home} zegt dat alles goed is.",
+        "title": "Zorg",
+    },
 }
 
 

@@ -260,10 +260,13 @@ SENTENCES = [
     "(nettoie|nettoyer|aspire|aspirer) [le |la |les |l']{where}",
     "(sauge|saug|putze|putz|reinige) [den |die |das |im |in der ]{where}",
     "(limpia|aspira) [el |la |los |las ]{where}",
+    "stofzuig [de |het ]{where}",
+    "maak [de |het ]{where} schoon",
+    "stofzuig [in] [de |het ]{where}",
 ]
 
 # "clean the house": the whole home, as the robot's own start.
-WHOLE = {"house", "home", "whole house", "everything", "maison", "toute la maison", "haus", "ganze haus", "casa", "toda la casa"}
+WHOLE = {"house", "home", "whole house", "everything", "maison", "toute la maison", "haus", "ganze haus", "casa", "toda la casa", "huis", "het huis", "het hele huis", "hele huis", "alles"}
 
 TEXT = {
     "on_its_way": {
@@ -271,24 +274,28 @@ TEXT = {
         "fr": "{robot} part nettoyer : {room}.",
         "de": "{robot} ist unterwegs: {room}.",
         "es": "{robot} va a limpiar: {room}.",
+        "nl": "{robot} is onderweg naar {room}.",
     },
     "whole": {
         "en": "The {robot} is cleaning the whole home.",
         "fr": "{robot} nettoie toute la maison.",
         "de": "{robot} reinigt das ganze Zuhause.",
         "es": "{robot} limpia toda la casa.",
+        "nl": "{robot} maakt het hele huis schoon.",
     },
     "unknown": {
         "en": "I don't know that room yet. Clean it once from the robot's own app, then tell the wall which room it was.",
         "fr": "Je ne connais pas encore cette pièce. Nettoyez-la une fois depuis l'app du robot, puis dites à l'écran laquelle c'était.",
         "de": "Diesen Raum kenne ich noch nicht. Reinige ihn einmal über die App des Roboters und sag dann am Wanddisplay, welcher Raum es war.",
         "es": "Aún no conozco esa habitación. Límpiala una vez desde la app del robot y luego dile a la pantalla cuál era.",
+        "nl": "Ik ken die kamer nog niet. Maak hem één keer schoon vanuit de eigen app van de robot, en vertel de wand dan welke kamer het was.",
     },
     "no_robot": {
         "en": "There is no robot vacuum in this home.",
         "fr": "Il n'y a pas de robot aspirateur dans cette maison.",
         "de": "In diesem Zuhause gibt es keinen Saugroboter.",
         "es": "No hay robot aspirador en esta casa.",
+        "nl": "Er is geen robotstofzuiger in dit huis.",
     },
 }
 

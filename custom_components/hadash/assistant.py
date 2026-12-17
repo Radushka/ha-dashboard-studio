@@ -919,7 +919,7 @@ NEWS_PROMPT = (
     "natural way, and name the source. Offer more or a summary of one story when it fits. Always say the news in "
     "the language the person speaks, or the one they ask for: translate every story written in another language."
 )
-LANGUAGE_NAMES = {"en": "English", "fr": "French", "de": "German", "es": "Spanish", "ru": "Russian", "uk": "Ukrainian",
+LANGUAGE_NAMES = {"en": "English", "fr": "French", "de": "German", "es": "Spanish", "nl": "Dutch", "ru": "Russian", "uk": "Ukrainian",
                   "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "pl": "Polish", "ro": "Romanian"}
 
 

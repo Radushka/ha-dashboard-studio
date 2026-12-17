@@ -56,6 +56,7 @@ WORDS = {
     "fr": ("Tout le monde est parti.", "J'ai ", "éteint {n} lumières", "verrouillé {names}", "fermé {names}", "et", "{names} reste ouvert, car quelqu'un était à côté."),
     "de": ("Alle sind weg.", "Ich habe ", "{n} Lichter ausgeschaltet", "{names} abgeschlossen", "{names} geschlossen", "und", "{names} bleibt offen, weil jemand in der Nähe war."),
     "es": ("Todos salieron.", "", "apagué {n} luces", "cerré con llave {names}", "cerré {names}", "y", "{names} sigue abierto, porque había alguien cerca."),
+    "nl": ("Iedereen is weg.", "Ik heb ", "{n} lampen uitgezet", "{names} op slot gedaan", "{names} gesloten", "en", "{names} blijft open, omdat er iemand in de buurt was."),
 }
 
 

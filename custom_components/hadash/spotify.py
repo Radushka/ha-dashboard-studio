@@ -46,6 +46,7 @@ TEXT = {
         "fr": "Lancer de la musique à la voix fait partie de Dashboard Studio Pro.",
         "de": "Musik per Sprache starten gehört zu Dashboard Studio Pro.",
         "es": "Poner música con la voz es parte de Dashboard Studio Pro.",
+        "nl": "Muziek afspelen met je stem hoort bij Dashboard Studio Pro.",
     },
 }
 

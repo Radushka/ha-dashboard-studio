@@ -31,7 +31,7 @@ WAKE_WORDS = {
     "jarvis": "Jarvis",
     "off": "Off",
 }
-LANGUAGES = {"auto": "Automatic", "en": "English", "fr": "Français", "de": "Deutsch", "es": "Español"}
+LANGUAGES = {"auto": "Automatic", "en": "English", "fr": "Français", "de": "Deutsch", "es": "Español", "nl": "Nederlands"}
 
 
 @dataclass(frozen=True)

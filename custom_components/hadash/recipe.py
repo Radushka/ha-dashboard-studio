@@ -37,14 +37,16 @@ TEXT = {
         "fr": "La recette est sur {where}.",
         "de": "Das Rezept ist auf {where}.",
         "es": "La receta está en {where}.",
+        "nl": "Het recept staat op {where}.",
     },
     "off": {
         "en": "{where} is not on right now. Turn it on, then share the recipe again.",
         "fr": "{where} n'est pas allumé. Allumez-le, puis partagez la recette à nouveau.",
         "de": "{where} ist gerade nicht an. Schalten Sie es ein und teilen Sie das Rezept noch einmal.",
         "es": "{where} no está encendida. Enciéndala y comparta la receta otra vez.",
+        "nl": "{where} staat nu niet aan. Zet hem aan, en deel het recept opnieuw.",
     },
-    "title": {"en": "Kitchen helper", "fr": "Aide en cuisine", "de": "Küchenhilfe", "es": "Ayuda en la cocina"},
+    "title": {"en": "Kitchen helper", "fr": "Aide en cuisine", "de": "Küchenhilfe", "es": "Ayuda en la cocina", "nl": "Keukenhulp"},
 }
 
 

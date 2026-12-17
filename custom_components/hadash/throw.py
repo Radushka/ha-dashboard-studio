@@ -26,18 +26,21 @@ TEXT = {
         "fr": "Lancer vers la télé fait partie de Dashboard Studio Pro.",
         "de": "Zum Fernseher werfen gehört zu Dashboard Studio Pro.",
         "es": "Lanzar a la tele es parte de Dashboard Studio Pro.",
+        "nl": "Naar de tv gooien hoort bij Dashboard Studio Pro.",
     },
     "nowhere": {
         "en": "That TV is not on right now.",
         "fr": "Cette télé n'est pas allumée.",
         "de": "Dieser Fernseher ist gerade nicht an.",
         "es": "Esa tele no está encendida.",
+        "nl": "Die tv staat nu niet aan.",
     },
     "waking": {
         "en": "Waking {where}. The card shows in a moment.",
         "fr": "{where} se réveille. La carte s'affiche dans un instant.",
         "de": "{where} wird geweckt. Die Karte erscheint gleich.",
         "es": "Despertando {where}. La tarjeta aparece en un momento.",
+        "nl": "{where} wordt wakker. De kaart verschijnt zo.",
     },
 }
 

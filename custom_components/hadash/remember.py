@@ -67,7 +67,7 @@ LIGHT_COLOR = {
 COMMAND_WORDS = {
     "turn", "switch", "set", "what", "whats", "how", "is", "are", "open", "close", "play", "stop", "pause", "show",
     "lock", "unlock", "cancel", "remember", "forget", "start", "allume", "eteins", "ouvre", "ferme", "schalte", "mach",
-    "enciende", "apaga", "abre", "cierra", "volume", "louder", "quieter", "clean", "vacuum", "timer", "alarm",
+    "enciende", "apaga", "abre", "cierra", "zet", "doe", "open", "sluit", "speel", "wat", "hoe", "volume", "louder", "quieter", "clean", "vacuum", "timer", "alarm",
 }
 
 
@@ -436,24 +436,29 @@ SENTENCES = {
         "(retiens|memorise|mémorise|enregistre) {what} (comme|sous le nom) {name}",
         "(merk dir|merke dir|speichere) {what} als {name}",
         "(recuerda|guarda|memoriza) {what} como {name}",
+        "(onthoud|bewaar) {what} als {name}",
     ],
     "save_here": [
         "remember (this|this room|the room|it|that|this light|this lighting|this moment)",
         "(retiens|memorise|mémorise) (ça|ca|cette ambiance|cette pièce|cette piece)",
         "(merk dir|merke dir) (das|diesen raum|dieses licht|diese stimmung)",
         "(recuerda|memoriza) (esto|esta habitación|esta habitacion|este ambiente)",
+        "onthoud (dit|deze kamer|dit licht|deze sfeer)",
     ],
     "back": [
         "(bring back|recall|restore) [the] {name}",
         "(remets|rétablis|retablis) {name}",
         "(stell|stelle) {name} wieder her",
         "(vuelve a poner|restaura) {name}",
+        "(breng|zet) {name} terug",
+        "herstel {name}",
     ],
     "forget": [
         "forget [the] [scene|memory] {name}",
         "oublie {name}",
         "vergiss {name}",
         "olvida {name}",
+        "vergeet {name}",
     ],
 }
 # Said as "what": the talker's room.
@@ -461,10 +466,12 @@ HERE = {
     "this", "this room", "the room", "it", "that", "here", "this light", "this lighting", "this moment",
     "ca", "cette ambiance", "cette piece", "ici", "das", "diesen raum", "dieses licht", "hier",
     "esto", "esta habitacion", "este ambiente", "aqui",
+    "dit", "deze kamer", "de kamer", "het", "dat", "dit licht", "deze sfeer", "dit moment",
 }
 WHOLE = {
     "the whole house", "the house", "the whole home", "the home", "everything", "the whole place", "all of it",
     "toute la maison", "la maison", "tout", "das ganze haus", "das haus", "alles", "toda la casa", "la casa", "todo",
+    "het hele huis", "hele huis", "het huis",
 }
 # A memory's own name, said alone or with a few words around it, brings it back.
 BACK_FORMS = ["{n}", "{n} please", "[it's|it is|time for] {n}", "(set|start|turn on) [the] {n}"]
@@ -475,59 +482,68 @@ TEXT = {
         "fr": "Je retiens cette ambiance : {name}. Dites {name} pour la retrouver.",
         "de": "Ich merke mir das als {name}. Sag {name}, um es zurückzuholen.",
         "es": "Lo recordaré como {name}. Di {name} para volver a ponerlo.",
+        "nl": "Ik onthoud dit als {name}. Zeg {name} om het terug te brengen.",
     },
     "updated": {
         "en": "I updated {name} to this.",
         "fr": "J'ai mis à jour {name}.",
         "de": "Ich habe {name} aktualisiert.",
         "es": "He actualizado {name}.",
+        "nl": "Ik heb {name} bijgewerkt.",
     },
     "back": {
         "en": "{name}.",
         "fr": "{name}.",
         "de": "{name}.",
         "es": "{name}.",
+        "nl": "{name}.",
     },
     "forgot": {
         "en": "I forgot {name}.",
         "fr": "J'ai oublié {name}.",
         "de": "Ich habe {name} vergessen.",
         "es": "He olvidado {name}.",
+        "nl": "Ik ben {name} vergeten.",
     },
     "unknown": {
         "en": "I don't remember anything called {name}.",
         "fr": "Je ne connais rien qui s'appelle {name}.",
         "de": "Ich kenne nichts namens {name}.",
         "es": "No recuerdo nada llamado {name}.",
+        "nl": "Ik herinner me niets dat {name} heet.",
     },
     "which_room": {
         "en": "Which room? Say, for example: remember the living room as movie night.",
         "fr": "Quelle pièce ? Dites par exemple : retiens le salon comme soirée film.",
         "de": "Welcher Raum? Sag zum Beispiel: merk dir das Wohnzimmer als Filmabend.",
         "es": "¿Qué habitación? Di por ejemplo: recuerda el salón como noche de cine.",
+        "nl": "Welke kamer? Zeg bijvoorbeeld: onthoud de woonkamer als filmavond.",
     },
     "empty": {
         "en": "There are no lights or shades in this room to remember.",
         "fr": "Il n'y a ni lumière ni store à retenir dans cette pièce.",
         "de": "In diesem Raum gibt es kein Licht und keine Rollos zum Merken.",
         "es": "No hay luces ni persianas que recordar en esta habitación.",
+        "nl": "Er zijn geen lampen of zonwering in deze kamer om te onthouden.",
     },
     "pro": {
         "en": "Three memories are free. Dashboard Studio Pro remembers as many as you like, and the whole home at once.",
         "fr": "Trois souvenirs sont gratuits. Dashboard Studio Pro en retient autant que vous voulez, et toute la maison d'un coup.",
         "de": "Drei Erinnerungen sind gratis. Dashboard Studio Pro merkt sich so viele du willst, auch das ganze Zuhause.",
         "es": "Tres recuerdos son gratis. Dashboard Studio Pro recuerda todos los que quieras, y toda la casa a la vez.",
+        "nl": "Drie herinneringen zijn gratis. Dashboard Studio Pro onthoudt er zoveel als je wilt, en het hele huis tegelijk.",
     },
     "name": {
         "en": "Please choose another name. A name can't start like a command.",
         "fr": "Choisissez un autre nom. Un nom ne peut pas commencer comme une commande.",
         "de": "Bitte wähle einen anderen Namen. Ein Name darf nicht wie ein Befehl beginnen.",
         "es": "Elige otro nombre. Un nombre no puede empezar como una orden.",
+        "nl": "Kies een andere naam. Een naam mag niet beginnen als een opdracht.",
     },
-    "morning": {"en": "Morning", "fr": "Matin", "de": "Morgen", "es": "Mañana"},
-    "afternoon": {"en": "Afternoon", "fr": "Après-midi", "de": "Nachmittag", "es": "Tarde"},
-    "evening": {"en": "Evening", "fr": "Soirée", "de": "Abend", "es": "Noche"},
-    "night": {"en": "Night", "fr": "Nuit", "de": "Nacht", "es": "Madrugada"},
+    "morning": {"en": "Morning", "fr": "Matin", "de": "Morgen", "es": "Mañana", "nl": "Ochtend"},
+    "afternoon": {"en": "Afternoon", "fr": "Après-midi", "de": "Nachmittag", "es": "Tarde", "nl": "Middag"},
+    "evening": {"en": "Evening", "fr": "Soirée", "de": "Abend", "es": "Noche", "nl": "Avond"},
+    "night": {"en": "Night", "fr": "Nuit", "de": "Nacht", "es": "Madrugada", "nl": "Nacht"},
 }
 
 

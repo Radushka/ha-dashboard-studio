@@ -38,6 +38,7 @@ SENTENCES: dict[str, list[str]] = {
         "(affiche|montre|montre moi|mets) {what} sur [le |la |l'] {where}",
         "(zeig|zeige) [mir] {what} auf [dem |der |den ] {where}",
         "(muestra|muéstrame|muestrame|pon) {what} en [el |la ] {where}",
+        "(laat|toon) {what} (zien op|op) [de |het ]{where} [zien]",
     ],
     # Waiting for you (notices.py, waiting.py): what waits on the list. The same words as the tablets (voiceCommands.ts).
     "waiting": [
@@ -55,12 +56,16 @@ SENTENCES: dict[str, list[str]] = {
         "(cuáles son|cuales son|lee [me]|léeme|leeme|dime) mis notificaciones",
         "tengo [nuevas] notificaciones",
         "(qué|que) me (perdí|perdi)",
+        "(wat zijn|lees [voor]|vertel [me]) mijn meldingen",
+        "heb ik [nieuwe] meldingen",
+        "wat heb ik gemist",
     ],
     "waiting_clear": [
         "(clear|delete|remove) [all] [my] [the] notifications",
         "(efface|supprime) [toutes] mes notifications",
         "(lösche|loesche|entferne) [alle] [meine] benachrichtigungen",
         "(borra|elimina) [todas] mis notificaciones",
+        "(wis|verwijder) [al] [mijn] [de] meldingen",
     ],
     "off": [
         "turn off [the] {where} screen",
@@ -68,6 +73,7 @@ SENTENCES: dict[str, list[str]] = {
         "(éteins|eteins) l'écran (de |du |de la ){where}",
         "schalte [den] bildschirm (im |in der |auf dem ){where} aus",
         "apaga la pantalla (de |del |de la ){where}",
+        "zet [het] scherm (in |van |op )[de |het ]{where} uit",
     ],
 }
 
@@ -77,18 +83,21 @@ TEXT = {
         "fr": "Les commandes vocales pour l'écran mural font partie de Dashboard Studio Pro.",
         "de": "Sprachbefehle für das Wanddisplay gehören zu Dashboard Studio Pro.",
         "es": "Los comandos de voz para la pantalla de pared son parte de Dashboard Studio Pro.",
+        "nl": "Spraakopdrachten voor de wand horen bij Dashboard Studio Pro.",
     },
     "nowhere": {
         "en": "I could not find a wall screen called {where}.",
         "fr": "Je ne trouve pas d'écran mural nommé {where}.",
         "de": "Ich finde kein Wanddisplay namens {where}.",
         "es": "No encuentro una pantalla de pared llamada {where}.",
+        "nl": "Ik kon geen wandscherm vinden dat {where} heet.",
     },
     "sent": {
         "en": "On the {where} screen.",
         "fr": "Sur l'écran {where}.",
         "de": "Auf dem Display {where}.",
         "es": "En la pantalla {where}.",
+        "nl": "Op het scherm {where}.",
     },
 }
 

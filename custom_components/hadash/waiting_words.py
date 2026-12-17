@@ -1,7 +1,7 @@
 """The spoken words for "what are my notifications?" when an Assist device asks (the HA Voice speaker, a phone).
 
 A wall tablet answers with its own words (renderer lib/notices.svelte.ts noticeText), in its own language. These
-are the same sentences for devices that have no screen, in English, French, German and Spanish.
+are the same sentences for devices that have no screen, in English, French, German, Spanish and Dutch.
 """
 
 from __future__ import annotations
@@ -11,49 +11,49 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 W: dict[str, dict[str, str]] = {
-    "door": {"en": "{name} is still unlocked.", "fr": "{name} est toujours déverrouillée.", "de": "{name} ist noch aufgeschlossen.", "es": "{name} sigue sin llave."},
-    "garage": {"en": "{name} has been open for {time}.", "fr": "{name} est ouverte depuis {time}.", "de": "{name} ist seit {time} offen.", "es": "{name} lleva {time} abierta."},
-    "rain": {"en": "Rain starts at about {at}, and {name} is open.", "fr": "La pluie arrive vers {at}, et {name} est ouvert.", "de": "Gegen {at} fängt es an zu regnen, und {name} ist offen.", "es": "Empieza a llover hacia {at}, y {name} está abierto."},
-    "package": {"en": "A package is waiting at {name}.", "fr": "Un colis attend à {name}.", "de": "Ein Paket wartet bei {name}.", "es": "Un paquete espera en {name}."},
-    "done": {"en": "{name} is done.", "fr": "{name} a terminé.", "de": "{name} ist fertig.", "es": "{name} ha terminado."},
-    "chirp": {"en": "A smoke alarm near {name} is chirping. It likely needs a new battery.", "fr": "Un détecteur de fumée près de {name} bipe. Sa pile est sans doute faible.", "de": "Ein Rauchmelder bei {name} piept. Er braucht wohl eine neue Batterie.", "es": "Un detector de humo cerca de {name} pita. Seguramente necesita pila nueva."},
-    "power": {"en": "Cheaper power starts soon. Start {name} then.", "fr": "L'électricité moins chère commence bientôt. Lancez {name} à ce moment-là.", "de": "Bald gibt es günstigeren Strom. Starte dann {name}.", "es": "Pronto empieza la luz más barata. Pon {name} entonces."},
-    "battery": {"en": "{name} needs a new battery.", "fr": "{name} a besoin d'une nouvelle pile.", "de": "{name} braucht eine neue Batterie.", "es": "{name} necesita una pila nueva."},
-    "battery_more": {"en": "{name} and {n} more need new batteries.", "fr": "{name} et {n} autres ont besoin de nouvelles piles.", "de": "{name} und {n} weitere brauchen neue Batterien.", "es": "{name} y {n} más necesitan pilas nuevas."},
-    "wifi": {"en": "The {name} tablet had weak Wi-Fi all day.", "fr": "La tablette {name} a eu un Wi-Fi faible toute la journée.", "de": "Das Tablet {name} hatte den ganzen Tag schwaches WLAN.", "es": "La tableta {name} tuvo wifi débil todo el día."},
-    "update": {"en": "{name} has an update.", "fr": "{name} a une mise à jour.", "de": "Für {name} gibt es ein Update.", "es": "{name} tiene una actualización."},
-    "update_more": {"en": "{name} and {n} more have updates.", "fr": "{name} et {n} autres ont des mises à jour.", "de": "Für {name} und {n} weitere gibt es Updates.", "es": "{name} y {n} más tienen actualizaciones."},
-    "storm": {"en": "A thunderstorm may come at about {at}.", "fr": "Un orage peut arriver vers {at}.", "de": "Gegen {at} kann ein Gewitter kommen.", "es": "Puede llegar una tormenta hacia {at}."},
-    "wind": {"en": "Strong wind is coming at about {at}.", "fr": "Un vent fort arrive vers {at}.", "de": "Gegen {at} kommt starker Wind.", "es": "Hacia {at} llega viento fuerte."},
-    "snow": {"en": "Snow starts at about {at}.", "fr": "La neige commence vers {at}.", "de": "Gegen {at} fängt es an zu schneien.", "es": "Empieza a nevar hacia {at}."},
-    "frost": {"en": "Frost is likely tonight.", "fr": "Du gel est probable cette nuit.", "de": "Heute Nacht gibt es wohl Frost.", "es": "Esta noche probablemente hiele."},
-    "colder": {"en": "Tomorrow will be about {n} degrees colder.", "fr": "Demain, il fera environ {n} degrés de moins.", "de": "Morgen wird es etwa {n} Grad kälter.", "es": "Mañana hará unos {n} grados menos."},
-    "warmer": {"en": "Tomorrow will be about {n} degrees warmer.", "fr": "Demain, il fera environ {n} degrés de plus.", "de": "Morgen wird es etwa {n} Grad wärmer.", "es": "Mañana hará unos {n} grados más."},
-    "hot": {"en": "Tomorrow will be very hot.", "fr": "Demain, il fera très chaud.", "de": "Morgen wird es sehr heiß.", "es": "Mañana hará mucho calor."},
-    "reminder": {"en": "Reminder: {text}", "fr": "Rappel : {text}", "de": "Erinnerung: {text}", "es": "Recordatorio: {text}"},
-    "todo": {"en": "{text} was due at {at}.", "fr": "{text} était prévu à {at}.", "de": "{text} war um {at} fällig.", "es": "{text} era para {at}."},
-    "away": {"en": "While you were out, {what}.", "fr": "Pendant votre absence, {what}.", "de": "Während du weg warst: {what}.", "es": "Mientras no estabas, {what}."},
-    "rang1": {"en": "the doorbell rang", "fr": "on a sonné à la porte", "de": "es hat geklingelt", "es": "sonó el timbre"},
-    "rang2": {"en": "the doorbell rang twice", "fr": "on a sonné deux fois", "de": "es hat zweimal geklingelt", "es": "el timbre sonó dos veces"},
-    "rang": {"en": "the doorbell rang {n} times", "fr": "on a sonné {n} fois", "de": "es hat {n} Mal geklingelt", "es": "el timbre sonó {n} veces"},
-    "came": {"en": "a package came", "fr": "un colis est arrivé", "de": "ein Paket kam an", "es": "llegó un paquete"},
-    "opened": {"en": "{name} opened", "fr": "{name} s'est ouverte", "de": "{name} ging auf", "es": "se abrió {name}"},
-    "and": {"en": "and", "fr": "et", "de": "und", "es": "y"},
-    "minutes": {"en": "{n} minutes", "fr": "{n} minutes", "de": "{n} Minuten", "es": "{n} minutos"},
-    "hour": {"en": "about an hour", "fr": "environ une heure", "de": "etwa einer Stunde", "es": "casi una hora"},
-    "hours": {"en": "about {n} hours", "fr": "environ {n} heures", "de": "etwa {n} Stunden", "es": "unas {n} horas"},
+    "door": {"en": "{name} is still unlocked.", "fr": "{name} est toujours déverrouillée.", "de": "{name} ist noch aufgeschlossen.", "es": "{name} sigue sin llave.", "nl": "{name} is nog niet op slot."},
+    "garage": {"en": "{name} has been open for {time}.", "fr": "{name} est ouverte depuis {time}.", "de": "{name} ist seit {time} offen.", "es": "{name} lleva {time} abierta.", "nl": "{name} staat al {time} open."},
+    "rain": {"en": "Rain starts at about {at}, and {name} is open.", "fr": "La pluie arrive vers {at}, et {name} est ouvert.", "de": "Gegen {at} fängt es an zu regnen, und {name} ist offen.", "es": "Empieza a llover hacia {at}, y {name} está abierto.", "nl": "Rond {at} begint het te regenen, en {name} is open."},
+    "package": {"en": "A package is waiting at {name}.", "fr": "Un colis attend à {name}.", "de": "Ein Paket wartet bei {name}.", "es": "Un paquete espera en {name}.", "nl": "Er wacht een pakket bij {name}."},
+    "done": {"en": "{name} is done.", "fr": "{name} a terminé.", "de": "{name} ist fertig.", "es": "{name} ha terminado.", "nl": "{name} is klaar."},
+    "chirp": {"en": "A smoke alarm near {name} is chirping. It likely needs a new battery.", "fr": "Un détecteur de fumée près de {name} bipe. Sa pile est sans doute faible.", "de": "Ein Rauchmelder bei {name} piept. Er braucht wohl eine neue Batterie.", "es": "Un detector de humo cerca de {name} pita. Seguramente necesita pila nueva.", "nl": "Een rookmelder bij {name} piept. Waarschijnlijk heeft hij een nieuwe batterij nodig."},
+    "power": {"en": "Cheaper power starts soon. Start {name} then.", "fr": "L'électricité moins chère commence bientôt. Lancez {name} à ce moment-là.", "de": "Bald gibt es günstigeren Strom. Starte dann {name}.", "es": "Pronto empieza la luz más barata. Pon {name} entonces.", "nl": "Straks begint goedkopere stroom. Start dan {name}."},
+    "battery": {"en": "{name} needs a new battery.", "fr": "{name} a besoin d'une nouvelle pile.", "de": "{name} braucht eine neue Batterie.", "es": "{name} necesita una pila nueva.", "nl": "{name} heeft een nieuwe batterij nodig."},
+    "battery_more": {"en": "{name} and {n} more need new batteries.", "fr": "{name} et {n} autres ont besoin de nouvelles piles.", "de": "{name} und {n} weitere brauchen neue Batterien.", "es": "{name} y {n} más necesitan pilas nuevas.", "nl": "{name} en nog {n} hebben nieuwe batterijen nodig."},
+    "wifi": {"en": "The {name} tablet had weak Wi-Fi all day.", "fr": "La tablette {name} a eu un Wi-Fi faible toute la journée.", "de": "Das Tablet {name} hatte den ganzen Tag schwaches WLAN.", "es": "La tableta {name} tuvo wifi débil todo el día.", "nl": "De tablet {name} had de hele dag zwakke wifi."},
+    "update": {"en": "{name} has an update.", "fr": "{name} a une mise à jour.", "de": "Für {name} gibt es ein Update.", "es": "{name} tiene una actualización.", "nl": "{name} heeft een update."},
+    "update_more": {"en": "{name} and {n} more have updates.", "fr": "{name} et {n} autres ont des mises à jour.", "de": "Für {name} und {n} weitere gibt es Updates.", "es": "{name} y {n} más tienen actualizaciones.", "nl": "{name} en nog {n} hebben updates."},
+    "storm": {"en": "A thunderstorm may come at about {at}.", "fr": "Un orage peut arriver vers {at}.", "de": "Gegen {at} kann ein Gewitter kommen.", "es": "Puede llegar una tormenta hacia {at}.", "nl": "Rond {at} kan er onweer komen."},
+    "wind": {"en": "Strong wind is coming at about {at}.", "fr": "Un vent fort arrive vers {at}.", "de": "Gegen {at} kommt starker Wind.", "es": "Hacia {at} llega viento fuerte.", "nl": "Rond {at} komt er harde wind."},
+    "snow": {"en": "Snow starts at about {at}.", "fr": "La neige commence vers {at}.", "de": "Gegen {at} fängt es an zu schneien.", "es": "Empieza a nevar hacia {at}.", "nl": "Rond {at} begint het te sneeuwen."},
+    "frost": {"en": "Frost is likely tonight.", "fr": "Du gel est probable cette nuit.", "de": "Heute Nacht gibt es wohl Frost.", "es": "Esta noche probablemente hiele.", "nl": "Vannacht vriest het waarschijnlijk."},
+    "colder": {"en": "Tomorrow will be about {n} degrees colder.", "fr": "Demain, il fera environ {n} degrés de moins.", "de": "Morgen wird es etwa {n} Grad kälter.", "es": "Mañana hará unos {n} grados menos.", "nl": "Morgen wordt het ongeveer {n} graden kouder."},
+    "warmer": {"en": "Tomorrow will be about {n} degrees warmer.", "fr": "Demain, il fera environ {n} degrés de plus.", "de": "Morgen wird es etwa {n} Grad wärmer.", "es": "Mañana hará unos {n} grados más.", "nl": "Morgen wordt het ongeveer {n} graden warmer."},
+    "hot": {"en": "Tomorrow will be very hot.", "fr": "Demain, il fera très chaud.", "de": "Morgen wird es sehr heiß.", "es": "Mañana hará mucho calor.", "nl": "Morgen wordt het erg heet."},
+    "reminder": {"en": "Reminder: {text}", "fr": "Rappel : {text}", "de": "Erinnerung: {text}", "es": "Recordatorio: {text}", "nl": "Herinnering: {text}"},
+    "todo": {"en": "{text} was due at {at}.", "fr": "{text} était prévu à {at}.", "de": "{text} war um {at} fällig.", "es": "{text} era para {at}.", "nl": "{text} was gepland om {at}."},
+    "away": {"en": "While you were out, {what}.", "fr": "Pendant votre absence, {what}.", "de": "Während du weg warst: {what}.", "es": "Mientras no estabas, {what}.", "nl": "Terwijl je weg was, {what}."},
+    "rang1": {"en": "the doorbell rang", "fr": "on a sonné à la porte", "de": "es hat geklingelt", "es": "sonó el timbre", "nl": "de deurbel ging"},
+    "rang2": {"en": "the doorbell rang twice", "fr": "on a sonné deux fois", "de": "es hat zweimal geklingelt", "es": "el timbre sonó dos veces", "nl": "de deurbel ging twee keer"},
+    "rang": {"en": "the doorbell rang {n} times", "fr": "on a sonné {n} fois", "de": "es hat {n} Mal geklingelt", "es": "el timbre sonó {n} veces", "nl": "de deurbel ging {n} keer"},
+    "came": {"en": "a package came", "fr": "un colis est arrivé", "de": "ein Paket kam an", "es": "llegó un paquete", "nl": "er kwam een pakket"},
+    "opened": {"en": "{name} opened", "fr": "{name} s'est ouverte", "de": "{name} ging auf", "es": "se abrió {name}", "nl": "{name} ging open"},
+    "and": {"en": "and", "fr": "et", "de": "und", "es": "y", "nl": "en"},
+    "minutes": {"en": "{n} minutes", "fr": "{n} minutes", "de": "{n} Minuten", "es": "{n} minutos", "nl": "{n} minuten"},
+    "hour": {"en": "about an hour", "fr": "environ une heure", "de": "etwa einer Stunde", "es": "casi una hora", "nl": "ongeveer een uur"},
+    "hours": {"en": "about {n} hours", "fr": "environ {n} heures", "de": "etwa {n} Stunden", "es": "unas {n} horas", "nl": "ongeveer {n} uur"},
     # The reply around the notes.
-    "none": {"en": "Nothing is waiting for you.", "fr": "Rien ne vous attend.", "de": "Gerade wartet nichts auf dich.", "es": "No hay nada esperándote."},
-    "one": {"en": "One thing.", "fr": "Une chose.", "de": "Eine Sache.", "es": "Una cosa."},
-    "many": {"en": "{n} things.", "fr": "{n} choses.", "de": "{n} Sachen.", "es": "{n} cosas."},
-    "cleared": {"en": "Done. The list is clear.", "fr": "C'est fait. La liste est vide.", "de": "Erledigt. Die Liste ist leer.", "es": "Hecho. La lista está vacía."},
-    "pro": {"en": "Notifications by voice are part of Dashboard Studio Pro.", "fr": "Les notifications à la voix font partie de Dashboard Studio Pro.", "de": "Benachrichtigungen per Sprache gehören zu Dashboard Studio Pro.", "es": "Las notificaciones por voz son parte de Dashboard Studio Pro."},
+    "none": {"en": "Nothing is waiting for you.", "fr": "Rien ne vous attend.", "de": "Gerade wartet nichts auf dich.", "es": "No hay nada esperándote.", "nl": "Er wacht niets op je."},
+    "one": {"en": "One thing.", "fr": "Une chose.", "de": "Eine Sache.", "es": "Una cosa.", "nl": "Eén ding."},
+    "many": {"en": "{n} things.", "fr": "{n} choses.", "de": "{n} Sachen.", "es": "{n} cosas.", "nl": "{n} dingen."},
+    "cleared": {"en": "Done. The list is clear.", "fr": "C'est fait. La liste est vide.", "de": "Erledigt. Die Liste ist leer.", "es": "Hecho. La lista está vacía.", "nl": "Klaar. De lijst is leeg."},
+    "pro": {"en": "Notifications by voice are part of Dashboard Studio Pro.", "fr": "Les notifications à la voix font partie de Dashboard Studio Pro.", "de": "Benachrichtigungen per Sprache gehören zu Dashboard Studio Pro.", "es": "Las notificaciones por voz son parte de Dashboard Studio Pro.", "nl": "Meldingen met je stem horen bij Dashboard Studio Pro."},
 }
 
 
 def lang(language: str | None) -> str:
     code = (language or "en").split("-")[0].split("_")[0].lower()
-    return code if code in ("en", "fr", "de", "es") else "en"
+    return code if code in ("en", "fr", "de", "es", "nl") else "en"
 
 
 def w(key: str, language: str, **args: Any) -> str:

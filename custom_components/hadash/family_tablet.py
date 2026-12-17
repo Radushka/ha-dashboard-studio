@@ -149,6 +149,14 @@ WORDS: dict[str, dict[str, str]] = {
         "heart": "{home} te ha enviado un corazón.",
         "ring": "{home} quieren hablar con {to}. Conteste en una pantalla de pared.",
     },
+    "nl": {
+        "title": "Familie",
+        "offline": "De tablet bij {home} is offline. Misschien zit de stekker eruit.",
+        "morning": "{home}: de tablet is vanochtend nog niet aangeraakt. Meestal gebeurt dat voor {time}.",
+        "late": "{home}: {what} is nog niet als Klaar gemarkeerd. Het was gepland om {time}.",
+        "heart": "{home} stuurde je een hartje.",
+        "ring": "{home} willen graag praten met {to}. Neem op bij een wandscherm.",
+    },
 }
 
 # Open-Meteo weather codes, in the words the page knows (family.svelte.ts weatherHint).

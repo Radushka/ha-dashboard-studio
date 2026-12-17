@@ -60,6 +60,7 @@ WORDS = {
     "fr": {"smoke": "Fumée", "co": "Monoxyde de carbone", "gas": "Gaz", "leak": "Fuite d'eau", "in": "{what} : {where}.", "alone": "{what}.", "heard": "Une tablette murale a entendu l'alarme."},
     "de": {"smoke": "Rauch", "co": "Kohlenmonoxid", "gas": "Gas", "leak": "Wasserleck", "in": "{what}: {where}.", "alone": "{what}.", "heard": "Ein Wandtablet hat den Alarm gehört."},
     "es": {"smoke": "Humo", "co": "Monóxido de carbono", "gas": "Gas", "leak": "Fuga de agua", "in": "{what} en {where}.", "alone": "{what}.", "heard": "Una tableta de pared oyó la alarma."},
+    "nl": {"smoke": "Rook", "co": "Koolmonoxide", "gas": "Gas", "leak": "Waterlek", "in": "{what} in {where}.", "alone": "{what}.", "heard": "Een wandtablet hoorde het alarm."},
 }
 
 

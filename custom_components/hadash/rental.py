@@ -49,7 +49,7 @@ DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CALENDAR_S = 900
 # A door that opens counts as the guests' arrival.
 DOOR_CLASSES = {"door", "opening", "garage_door"}
-LANGS = {"en", "fr", "de", "es"}
+LANGS = {"en", "fr", "de", "es", "nl"}
 
 
 def settings_of(layout: dict[str, Any] | None) -> dict[str, Any]:

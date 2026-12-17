@@ -961,6 +961,9 @@ SENTENCES: dict[str, list[str]] = {
         "(schalte den|starte den) wachmodus [ein|an]",
         "(vigila|cuida) la casa",
         "(activa|enciende) el modo guardia",
+        "(bewaak|let op) het huis",
+        "(zet|start) [de] bewakingsmodus aan",
+        "start [de] bewakingsmodus",
     ],
     "disarm": [
         "(turn off|stop|end) guard mode",
@@ -968,6 +971,8 @@ SENTENCES: dict[str, list[str]] = {
         "(désactive|desactive|arrête|arrete) le mode garde",
         "(schalte den wachmodus aus|beende den wachmodus)",
         "(desactiva|apaga) el modo guardia",
+        "(zet|stop) [de] bewakingsmodus (uit|stop)",
+        "stop [met] bewaken",
     ],
 }
 
@@ -977,36 +982,42 @@ TEXT = {
         "fr": "Le mode garde est activé. Les tablettes surveillent.",
         "de": "Der Wachmodus ist an. Die Tablets passen auf.",
         "es": "El modo guardia está activado. Las tabletas vigilan.",
+        "nl": "De bewakingsmodus staat aan. De tablets houden de wacht.",
     },
     "waiting": {
         "en": "Guard mode starts when everyone has left.",
         "fr": "Le mode garde commence quand tout le monde est parti.",
         "de": "Der Wachmodus beginnt, wenn alle gegangen sind.",
         "es": "El modo guardia empieza cuando todos se hayan ido.",
+        "nl": "De bewakingsmodus start als iedereen weg is.",
     },
     "off": {
         "en": "Guard mode is not set up yet. You can turn it on in Dashboard Studio.",
         "fr": "Le mode garde n'est pas encore configuré. Vous pouvez l'activer dans Dashboard Studio.",
         "de": "Der Wachmodus ist noch nicht eingerichtet. Sie können ihn in Dashboard Studio einschalten.",
         "es": "El modo guardia aún no está configurado. Puedes activarlo en Dashboard Studio.",
+        "nl": "De bewakingsmodus is nog niet ingesteld. Je kunt hem aanzetten in Dashboard Studio.",
     },
     "nothing": {
         "en": "Guard mode has no tablets or sensors to watch with yet.",
         "fr": "Le mode garde n'a encore ni tablette ni capteur pour surveiller.",
         "de": "Der Wachmodus hat noch keine Tablets oder Sensoren zum Aufpassen.",
         "es": "El modo guardia aún no tiene tabletas ni sensores para vigilar.",
+        "nl": "De bewakingsmodus heeft nog geen tablets of sensoren om mee te bewaken.",
     },
     "no_voice_off": {
         "en": "For safety, Guard mode turns off from your phone, or with the PIN on a tablet.",
         "fr": "Par sécurité, le mode garde se désactive depuis votre téléphone, ou avec le code sur une tablette.",
         "de": "Aus Sicherheitsgründen schaltet sich der Wachmodus über Ihr Telefon aus, oder mit der PIN an einem Tablet.",
         "es": "Por seguridad, el modo guardia se apaga desde tu teléfono, o con el PIN en una tableta.",
+        "nl": "Voor de veiligheid gaat de bewakingsmodus uit vanaf je telefoon, of met de pincode op een tablet.",
     },
     "pro": {
         "en": "Guard mode by voice is part of Dashboard Studio Pro.",
         "fr": "Le mode garde à la voix fait partie de Dashboard Studio Pro.",
         "de": "Der Wachmodus per Sprache gehört zu Dashboard Studio Pro.",
         "es": "El modo guardia por voz es parte de Dashboard Studio Pro.",
+        "nl": "De bewakingsmodus met je stem hoort bij Dashboard Studio Pro.",
     },
 }
 

@@ -132,28 +132,31 @@ SENTENCES: dict[str, list[str]] = {
         "turn up [the] (volume|sound|music)", "volume up",
         "plus fort", "monte le (son|volume)", "lauter", "mach [es] lauter", "(más|mas) (alto|fuerte)",
         "sube el (volumen|sonido)",
+        "harder", "zet [het |de ](geluid|volume|muziek) harder", "volume omhoog",
     ],
     "quieter": [
         "quieter", "softer", "[a] (bit|little) quieter", "make it quieter", "turn it down",
         "turn [the] (volume|sound|music) down", "turn down [the] (volume|sound|music)", "volume down",
         "moins fort", "baisse le (son|volume)", "leiser", "mach [es] leiser", "(más|mas) (bajo|suave)",
         "baja el (volumen|sonido)",
+        "zachter", "zet [het |de ](geluid|volume|muziek) zachter", "volume omlaag",
     ],
     "volume": [
         "[set|turn] [the] volume [to] {level}", "(mets|règle|regle) le volume (à|a) {level}", "le volume (à|a) {level}",
         "lautstärke [auf] {level}", "(pon|sube|baja) el volumen (a|al) {level}", "volumen (a|al) {level}",
+        "[zet] [het] volume (op|naar) {level}",
     ],
 }
 
-_FULL = {"max", "maximum", "full", "100", "à fond", "a fond", "voll", "al máximo", "al maximo", "máximo"}
+_FULL = {"max", "maximum", "full", "100", "à fond", "a fond", "voll", "al máximo", "al maximo", "máximo", "helemaal", "vol"}
 
 
 def level_of(text: str) -> int | None:
     """30 from "30", "30 %", "30 percent"; 100 from "max"; None when there is no level from 0 to 100."""
-    said = text.casefold().strip(" .!?")
+    said = re.sub(r"^(?:op|naar)\s+", "", text.casefold().strip(" .!?"))
     if said in _FULL:
         return 100
-    m = re.match(r"^(\d{1,3})(?:\s*%|\s*(?:percent|pour ?cent|prozent|por ?ciento))?$", said)
+    m = re.match(r"^(\d{1,3})(?:\s*%|\s*(?:percent|pour ?cent|prozent|por ?ciento|procent))?$", said)
     return int(m.group(1)) if m and int(m.group(1)) <= 100 else None
 
 
@@ -163,12 +166,14 @@ TEXT = {
         "fr": "Rien ne joue ici.",
         "de": "Hier spielt gerade nichts.",
         "es": "Aquí no suena nada.",
+        "nl": "Hier speelt niets.",
     },
     "level": {
         "en": "Say a volume from 0 to 100.",
         "fr": "Dites un volume de 0 à 100.",
         "de": "Sag eine Lautstärke von 0 bis 100.",
         "es": "Di un volumen de 0 a 100.",
+        "nl": "Zeg een volume van 0 tot 100.",
     },
 }
 
