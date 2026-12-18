@@ -50,6 +50,7 @@ from .holiday_lights import async_setup as async_setup_holiday_lights
 from .lived_in import async_setup as async_setup_lived_in
 from .guard import async_setup as async_setup_guard
 from .vacuum_rooms import async_setup as async_setup_vacuum_rooms
+from .camera_moments import async_setup as async_setup_camera_moments
 from .remember import async_setup as async_setup_remember
 from .manual import async_setup as async_setup_manual
 from .family_board import async_setup as async_setup_family_board
@@ -159,6 +160,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_guard(hass)
     # Clean this room: which rooms each robot vacuum can clean, for the room pages (free).
     await async_setup_vacuum_rooms(hass)
+    # Camera day ribbon: today's moments at each camera, with one picture each (Pro).
+    await async_setup_camera_moments(hass)
     # Remember this: the room as it is now becomes a named memory and a scene; its name brings it back.
     await async_setup_remember(hass)
     # How this home works (free): the home's own manual in plain words, Why on every device, How do I.
