@@ -65,7 +65,7 @@ SINGLE: dict[str, tuple[str, ...]] = {
 }
 OPTIONAL_ENTITY = {"energy": ("sensor",)}
 HOUSE = ("scenes", "doors", "shades", "family", "air", "calendar", "timer", "logbook", "smart", "home", "note",
-         "photo", "webpage", "network", "custom", "lights", "energyuse", "intercom", "drive", "hacard")
+         "photo", "webpage", "network", "custom", "lights", "energyuse", "upkeep", "intercom", "drive", "hacard")
 TYPES = {"room", *SINGLE, *OPTIONAL_ENTITY, *HOUSE}
 MENU_TYPES = {"page", "climate", "media", "weather", "status", "shades", "family", "scenes", "voice", "video", "news", "checkup", "cameras", "tv", "rooms"}
 LOOKS = {
@@ -166,6 +166,8 @@ Cards about one device ("entity" is required, of the kinds given):
 - energy: home energy use; entity is an optional power sensor.
 - energyuse: energy without a meter, no entity: the week's one plain tip and where the energy goes, guessed
   from each device's on and off times.
+- upkeep: house care, no entity: the furnace filter by real heating hours, parts the devices report (dishwasher
+  salt, vacuum filter) and batteries to change, with a Done tap.
 - drive: drive time, no entity: in the hour before, when to leave for the next calendar event with a place
   (or the drive to work), how long the drive is and the traffic in words. Quiet the rest of the day.
 
@@ -2187,6 +2189,12 @@ class DashboardStudioAPI(llm.API):
 
         tools += calendar_tools()
         prompt = f"{prompt}\n\n{CALENDAR_PROMPT}"
+        # Ask the cameras (Pro): "did the mail come?", answered from the day's camera moments (camera_ask.py).
+        from .camera_ask import PROMPT as CAMERA_PROMPT, camera_tools
+
+        if seen := camera_tools(self.hass):
+            tools += seen
+            prompt = f"{prompt}\n\n{CAMERA_PROMPT}"
         # Timers on every screen and speaker, for everyone (timer_tools.py): "cancel the timer on the Kitchen TV".
         from .timer_tools import PROMPT as TIMERS_PROMPT, ScreenTimersTool
 

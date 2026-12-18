@@ -34,6 +34,11 @@ WAKE_WORDS = {
 LANGUAGES = {"auto": "Automatic", "en": "English", "fr": "Français", "de": "Deutsch", "es": "Español", "nl": "Nederlands"}
 
 
+TABLET_SECTIONS = {"Screen: {name}", "Screensaver", "Brightness", "Rest and wake", "Back to the main screen", "Follow me", "Talk to the wall"}
+HOUSE_SECTIONS = {"Guest mode", "Guard mode", "Rental mode", "Family mode", "Tablet lock", "Changes on the wall", "Moments", "Home moments",
+                  "Room to room", "Room presence", "Family homes", "Language", "Home model", "Light sliders"}
+
+
 @dataclass(frozen=True)
 class Setting:
     name: str
@@ -60,7 +65,14 @@ class Setting:
 
     @property
     def where(self) -> str:
-        tab = {"look": "Look", "screen": "Cards", "menu": "Menu", "home": "Home"}[self.tab]
+        # The Studio's Look tab holds only the look; this tablet's settings are in Screen and the whole house's in House
+        # (renderer/src/studio/find.ts tabOf, 18 Dec 2026).
+        kind = self.tab
+        if kind == "look" and self.section in TABLET_SECTIONS:
+            kind = "tablet"
+        elif kind in ("look", "home") and self.section in HOUSE_SECTIONS:
+            kind = "house"
+        tab = {"look": "Look", "screen": "Cards", "menu": "Menu", "tablet": "Screen", "house": "House"}[kind]
         parts = [tab] + ([self.section] if self.section != self.name else []) + [self.name]
         return " › ".join(parts)
 
@@ -166,7 +178,7 @@ SETTINGS: list[Setting] = [
     _s("Brightness", "Brightness", "brightness bright dim dimmer dark backlight screen level percent light tv picture",
        path=("theme", "brightness", "level"), scope="house", kind="size", default=0.8, low=0.01, high=1,
        note="The everyday brightness of every screen (1% to 100%; below 10% is a nightstand level). Wall tablets and iPads set their backlight; a TV darkens "
-            "its picture. Rest and wake dims from it. A screen may have its own in the Studio's Look tab."),
+            "its picture. Rest and wake dims from it. A screen may have its own in the Studio's Screen tab."),
     _s("Adjust to the room", "Brightness", "room light lux sensor ambient auto automatic camera illuminance",
        path=("theme", "brightness", "room"), scope="house", kind="switch", default=False,
        note="Darker in a dark room, up to the brightness level in a bright one. The light comes from the screen itself "
@@ -218,6 +230,9 @@ SETTINGS: list[Setting] = [
     _s("This screen is by the door", "Home moments", "front door entrance exit", path=("door",), kind="switch", default=False),
     _moment("Good night", "goodnight", "Home moments", "bed sleep close up lock night"),
     _moment("Weather change", "rainwatch", "Home moments", "rain frost window awning"),
+    _s("Birthday morning", "Home moments", "birthday happy birthday name glow color calendar cake anniversaire geburtstag cumpleanos verjaardag",
+       path=("theme", "moments", "birthday"), scope="house", kind="switch", default=True, on_unless_false=True,
+       note="A birthday in the calendars that names a person of the home greets them in their color in the morning."),
     _moment("Needs you soon", "soon", "Home moments", "soon urgent fridge freezer door left open cold rain window minutes"),
     _s("Emergencies", "Home moments", "emergency smoke fire carbon monoxide co gas leak water alarm"),
     _s("Habits the home learned", "Home moments", "habits learn learned routine suggest suggestion automation idea hunch pattern lights off bedtime sunset porch every night tile card",
@@ -244,6 +259,7 @@ SETTINGS: list[Setting] = [
     _s("Reminders with a Done button", "Family mode", "pills medicine reminder done parents"),
     _s("Their town, for their weather", "Family mode", "parents town city weather"),
     _s("Forget this tablet", "Family mode", "lost stolen tablet key stop remove family"),
+    _s("Hello light", "Family mode", "hello light glow lamp friendship lamp touch lamp thinking of you mom is up morning wake parents warm", pro="care"),
     # The PIN lives in Home Assistant (tablet_lock.py), never in a layout, so it is not changed by talking.
     _s("Tablet lock", "Tablet lock", "kiosk lock pin code children kids child guests leave exit settings grown-ups"),
     _s("Little hands", "Tablet lock", "kids children door unlock alarm garage grown-up"),
@@ -364,8 +380,10 @@ def score(query: str, s: Setting) -> float:
             total += 40
         elif any(m.startswith(w) for m in more):
             total += 25
-        elif len(w) > 3 and any(difflib.SequenceMatcher(None, w, m).ratio() > 0.84 for m in name_words + more):
-            total += 15  # a small typo: "mornig"
+        elif len(w) > 3 and any(difflib.SequenceMatcher(None, w, m).ratio() > 0.84 for m in name_words):
+            total += 20  # a small typo in the name: "mornig"
+        elif len(w) > 3 and any(difflib.SequenceMatcher(None, w, m).ratio() > 0.84 for m in more):
+            total += 15  # a small typo in the other words
         else:
             return 0
     return total - len(name) / 100

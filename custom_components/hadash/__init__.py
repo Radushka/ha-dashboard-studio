@@ -24,6 +24,7 @@ from .family_window import async_setup as async_setup_family_window
 from .intercom import async_setup as async_setup_intercom
 from .gestures import async_setup as async_setup_gestures
 from .energy import async_setup as async_setup_energy
+from .upkeep import async_setup as async_setup_upkeep
 from .drive import async_setup as async_setup_drive
 from .camera_live import async_setup as async_setup_camera_live
 from .eufy_live import async_setup as async_setup_eufy_live
@@ -211,6 +212,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_studio_tv(hass)
     # Energy without a meter (free): each device's use guessed from its on and off times, and one tip a week.
     await async_setup_energy(hass)
+    # House care by real use (free): filters, salt and batteries from how long things really ran, not the calendar.
+    await async_setup_upkeep(hass)
     # Drive time (free): how long the drive to the next calendar place, or to work, takes now with traffic (Waze).
     await async_setup_drive(hass)
     # Habits: the home learns the family's days and offers ready automations, one tap to accept (one free, Pro for all).

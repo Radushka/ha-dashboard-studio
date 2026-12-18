@@ -26,6 +26,13 @@ touched. Gentle phone lines (Pro), never between 10 PM and 7 AM:
 1. offline: the tablet has not asked for 45 minutes.
 2. morning: no touch an hour after the usual first touch (learned from at least 5 of the last 7 days).
 3. late: a reminder is not Done an hour after its time.
+
+Hello light (Pro): a warm glow between the family's walls and the parents' tablet, like a friendship lamp on screens
+they already own. A tap on the family's Family mode card makes the parents' tablet glow warm with the sender's name
+(one a minute; sent in the parents' night, it waits for their 7 AM). "Send one back" there makes every family wall
+glow. The parents' first sign of life in their morning (a touch, or motion the wall app sees, between 5 AM and noon by
+their clock) makes the family's walls glow "Mom is up", once a day. Never while sharing is paused. The family sees
+only that a hello light was seen, and when (while paused: not even that, until sharing is back).
 """
 
 from __future__ import annotations
@@ -112,6 +119,15 @@ CLOSE_REPLACED = 4002
 
 COLORS = ("#4f9a62", "#5a7fc0", "#c0745a", "#8a6cc0", "#3f9a9a")
 _ID = re.compile(r"^[a-z0-9]{6,24}$")
+_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+# Hello light (see the top of this file).
+GLOW_GAP_S = 60
+GLOW_SHOW_S = 30 * 60
+GLOW_IN_S = 60 * 60
+GLOW_KEPT = 10
+MORNING_GLOW = (5, 12)
+GLOW_COLOR = "#ffb36b"
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _IMAGE_MAGIC = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG", "image/png"), (b"RIFF", "image/webp"))
 
@@ -264,6 +280,9 @@ class FamilyTablets:
             "notify": None,
             "hearts": [],
             "weather": None,
+            "glows_out": [],
+            "glows_in": [],
+            "up": None,
         }
         self._apply_settings(tablet, settings)
         self.tablets.append(tablet)
@@ -342,11 +361,17 @@ class FamilyTablets:
             tablet["reminders"] = sorted(out, key=lambda r: r["time"])
         if "notify" in s:
             tablet["notify"] = s["notify"]
+        if "called" in s:
+            tablet["called"] = _clean(s["called"], 30)
+        if "morning_glow" in s:
+            tablet["morning_glow"] = bool(s["morning_glow"])
         tablet.setdefault("home", "Family")
         tablet.setdefault("by", "Family")
         tablet.setdefault("lang", None)
         tablet.setdefault("town", None)
         tablet.setdefault("people", [])
+        tablet.setdefault("called", "")
+        tablet.setdefault("morning_glow", True)
 
     def settings(self, tablet_id: str, s: dict[str, Any]) -> bool:
         tablet = self.get(tablet_id)
@@ -565,6 +590,8 @@ class FamilyTablets:
                 "calls": sum(1 for c in tablet.get("calls", []) if c > week_ago),
             },
             "lang": tablet.get("lang"),
+            "glow": self.glow_now(tablet),
+            "morning": bool(tablet.get("morning_glow", True) and self.pro()),
         }
 
     def callable(self, tablet: dict[str, Any]) -> list[dict[str, Any]]:
@@ -625,6 +652,11 @@ class FamilyTablets:
             tablet["paused_until"] = tomorrow.replace(hour=7, minute=0, second=0, microsecond=0).timestamp()
         elif action == "resume":
             tablet["paused_until"] = None
+        elif action in ("glow_seen", "glow_back"):
+            self._glow_seen(tablet, str(body.get("id") or ""), now, private)
+            # A hello light back is the parents' own reach, like a heart: it goes also while sharing is paused.
+            if action == "glow_back" and (not self.pro() or not self._glow_in(tablet, "back", now)):
+                return False
         else:
             return False
         if action != "alive":
@@ -637,6 +669,7 @@ class FamilyTablets:
             return
         tablet["last_alive"] = now
         day = self._today(tablet)
+        self._morning_glow(tablet, day)
         if day not in tablet["first"]:
             tablet["first"][day] = now
             keep = sorted(tablet["first"])[-DAYS_KEPT:]
@@ -697,6 +730,10 @@ class FamilyTablets:
             "hearts": tablet.get("hearts", [])[:5],
             "told": dict(tablet["told"]),
             "pro": self.pro(),
+            "called": tablet.get("called") or "",
+            "morning_glow": tablet.get("morning_glow", True),
+            "glows": self.glows_in(tablet, paused),
+            "hello": self._hello_seen(tablet, paused),
         }
 
     @staticmethod
@@ -713,6 +750,113 @@ class FamilyTablets:
 
     def summaries(self) -> list[dict[str, Any]]:
         return [self.summary(t) for t in self.tablets]
+
+    # ---- Hello light (Pro) ----
+
+    def _parents_night(self, tablet: dict[str, Any]) -> bool:
+        h = self._local(tablet).hour
+        return h >= NIGHT[0] or h < NIGHT[1]
+
+    def _show_at(self, tablet: dict[str, Any], now: float) -> float:
+        """When a hello light may glow on the parents' tablet: now, or their next 7 AM when it is night there."""
+        if not self._parents_night(tablet):
+            return now
+        local = self._local(tablet)
+        morning = local.replace(hour=NIGHT[1], minute=0, second=0, microsecond=0)
+        if local.hour >= NIGHT[1]:
+            morning += timedelta(days=1)
+        return morning.timestamp()
+
+    def glow(self, tablet_id: str, by: str, color: str | None = None) -> str:
+        """The family sends a hello light: "ok", "wait" (one a minute), "pro" or "gone"."""
+        tablet = self.get(tablet_id)
+        if tablet is None:
+            return "gone"
+        if not self.pro():
+            return "pro"
+        now = time.time()
+        out = tablet.setdefault("glows_out", [])
+        if out and now - out[0]["at"] < GLOW_GAP_S:
+            return "wait"
+        name = _clean(by, 30) or tablet["by"]
+        person = next((p for p in tablet.get("people", []) if p["name"].lower() == name.lower()), None)
+        tone = color if color and _COLOR.match(color) else (person or {}).get("color") or GLOW_COLOR
+        out.insert(0, {"id": _new_id(), "from": name, "color": tone, "at": now, "show_at": self._show_at(tablet, now), "seen_at": None, "private": False})
+        del out[GLOW_KEPT:]
+        # The tablet's call line, when it is open, hears it at once (else its next read, within 15 seconds).
+        if (line := self.lines.get(tablet["id"])) is not None and not line.closed:
+            self.hass.async_create_task(line.send_json({"t": "glow"}))
+        self._tell()
+        return "ok"
+
+    def glow_now(self, tablet: dict[str, Any]) -> dict[str, Any] | None:
+        """The hello light the parents' tablet shows now: the newest not seen yet, for 30 minutes from its time."""
+        now = time.time()
+        g = next((g for g in tablet.get("glows_out", []) if not g.get("seen_at")), None)
+        if g is None or not g["show_at"] <= now < g["show_at"] + GLOW_SHOW_S:
+            return None
+        return {"id": g["id"], "from": g["from"], "color": g["color"], "at": g["at"] * 1000, "waited": g["show_at"] - g["at"] > 60}
+
+    def _glow_seen(self, tablet: dict[str, Any], glow_id: str, now: float, private: bool) -> None:
+        """Seen on the parents' tablet: this hello light, and the older ones it stood for."""
+        found = False
+        for g in tablet.get("glows_out", []):
+            found = found or not glow_id or g["id"] == glow_id
+            if found and not g.get("seen_at"):
+                g["seen_at"] = now
+                g["private"] = private
+
+    def _glow_in(self, tablet: dict[str, Any], kind: str, now: float) -> bool:
+        """A glow for the family's walls: "back" (the parents sent one) or "morning" (they are up)."""
+        inn = tablet.setdefault("glows_in", [])
+        last = next((g for g in inn if g["kind"] == kind), None)
+        if kind == "back" and last and now - last["at"] < GLOW_GAP_S:
+            return False
+        inn.insert(0, {"key": _new_id(), "kind": kind, "at": now, "answered": None})
+        del inn[GLOW_KEPT:]
+        return True
+
+    def _morning_glow(self, tablet: dict[str, Any], day: str) -> None:
+        """The first sign of life in the parents' morning makes the family's walls glow, once a day."""
+        if tablet.get("up") == day or not tablet.get("welcomed") or not tablet.get("morning_glow", True):
+            return
+        if not MORNING_GLOW[0] <= self._local(tablet).hour < MORNING_GLOW[1] or not self.pro():
+            return
+        tablet["up"] = day
+        self._glow_in(tablet, "morning", time.time())
+        self._tell()
+
+    def glows_in(self, tablet: dict[str, Any], paused: bool) -> list[dict[str, Any]]:
+        """The glows the family's walls show now. While paused, a morning glow is not shown (none is made then)."""
+        now = time.time()
+        return [
+            {"key": g["key"], "kind": g["kind"], "at": g["at"]}
+            for g in tablet.get("glows_in", [])
+            if not g.get("answered") and now - g["at"] < GLOW_IN_S and not (paused and g["kind"] == "morning")
+        ]
+
+    def answer_glow(self, tablet_id: str, key: str) -> bool:
+        """A family wall touched a glow: it stops on every wall."""
+        tablet = self.get(tablet_id)
+        g = next((g for g in (tablet or {}).get("glows_in", []) if g["key"] == key), None)
+        if tablet is None or g is None:
+            return False
+        if not g.get("answered"):
+            g["answered"] = time.time()
+            self._tell()
+        return True
+
+    @staticmethod
+    def _hello_seen(tablet: dict[str, Any], paused: bool) -> dict[str, Any] | None:
+        """The last hello light the family sent, as the family sees it: sent, waits for their morning, or seen."""
+        g = next(iter(tablet.get("glows_out", [])), None)
+        if g is None:
+            return None
+        seen = g.get("seen_at")
+        quiet = bool(seen and g.get("private"))
+        if quiet and paused:
+            seen = None
+        return {"at": g["at"], "from": g["from"], "show_at": g["show_at"], "seen": seen, "quiet": quiet and not paused}
 
     # ---- Gentle lines (Pro) ----
 
@@ -1052,6 +1196,8 @@ _SETTINGS = {
     vol.Optional("people"): _PEOPLE,
     vol.Optional("reminders"): _REMINDERS,
     vol.Optional("notify"): vol.Any(None, [vol.Match(r"^person\.[a-z0-9_]+$")]),
+    vol.Optional("called"): str,
+    vol.Optional("morning_glow"): bool,
 }
 
 
@@ -1107,6 +1253,14 @@ def ws_settings(hass: HomeAssistant, connection: websocket_api.ActiveConnection,
     connection.send_result(msg["id"], {"ok": hass.data[FAMILY].settings(msg["tablet"], settings)})
 
 
+def _person_of(hass: HomeAssistant, connection: websocket_api.ActiveConnection) -> str:
+    user = connection.user
+    for state in hass.states.async_all("person") if user else ():
+        if state.attributes.get("user_id") == user.id:
+            return str(state.attributes.get("friendly_name") or state.name)
+    return ""
+
+
 def _sender(hass: HomeAssistant, connection: websocket_api.ActiveConnection, given: str | None) -> str:
     if given:
         return given
@@ -1125,6 +1279,22 @@ def ws_note(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     """A note for the parents' tablet, from any signed-in family screen."""
     ok = hass.data[FAMILY].note(msg["tablet"], msg["text"], _sender(hass, connection, msg.get("from")))
     connection.send_result(msg["id"], {"ok": ok})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/family/glow", vol.Required("tablet"): str, vol.Optional("from"): str, vol.Optional("color"): str})
+@callback
+def ws_glow(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """A hello light for the parents' tablet, from any signed-in family screen: {ok, why}."""
+    # A wall often signs in as a plain user ("Kitchen"): only a person's own name goes, else the one who set it up.
+    why = hass.data[FAMILY].glow(msg["tablet"], msg.get("from") or _person_of(hass, connection), msg.get("color"))
+    connection.send_result(msg["id"], {"ok": why == "ok", "why": why})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/family/glow_seen", vol.Required("tablet"): str, vol.Required("key"): str})
+@callback
+def ws_glow_seen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """A family wall touched a glow from the parents: it stops on every wall."""
+    connection.send_result(msg["id"], {"ok": hass.data[FAMILY].answer_glow(msg["tablet"], msg["key"])})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/family/visit", vol.Required("tablet"): str, vol.Required("at"): str, vol.Required("title"): str, vol.Optional("detail"): str})
@@ -1165,6 +1335,6 @@ async def async_setup(hass: HomeAssistant) -> None:
     hass.http.register_view(FamilyPhotoView())
     hass.http.register_view(FamilyCallView())
     hass.http.register_view(FamilyUploadView())
-    for command in (ws_subscribe, ws_make, ws_new_key, ws_forget, ws_settings, ws_note, ws_visit, ws_remove, ws_town):
+    for command in (ws_subscribe, ws_make, ws_new_key, ws_forget, ws_settings, ws_note, ws_glow, ws_glow_seen, ws_visit, ws_remove, ws_town):
         websocket_api.async_register_command(hass, command)
     async_track_time_interval(hass, family.tick, TICK, cancel_on_shutdown=True)

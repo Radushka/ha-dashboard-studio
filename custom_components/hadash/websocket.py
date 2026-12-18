@@ -221,7 +221,7 @@ WALL_CARD_KEYS = ("x", "y", "w", "h", "off", "sizes")
 # Never a camera, a lock, the alarm, the garage or the family's places: those are added in the studio.
 WALL_ADD_TYPES: dict[str, str | None] = {
     "room": None, "timer": None, "today": "weather", "forecast": "weather", "media": "media_player", "lights": None,
-    "climate": "climate", "calendar": None, "scenes": None, "smart": None, "home": None, "energyuse": None, "air": None,
+    "climate": "climate", "calendar": None, "scenes": None, "smart": None, "home": None, "energyuse": None, "upkeep": None, "air": None,
 }
 WALL_ADD_KEYS = {"type", "x", "y", "w", "h", "entity", "area", "current"}
 

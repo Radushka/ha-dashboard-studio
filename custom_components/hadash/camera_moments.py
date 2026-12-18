@@ -104,14 +104,32 @@ class CameraMoments:
         self.folder = Path(hass.config.path("hadash", "moments"))
         self._listeners: set[Any] = set()
         self._sensors: dict[str, tuple[str, str]] = {}  # sensor -> (camera, kind)
+        # Ask the cameras (camera_ask.py): the home's AI reads each picture. Off until an administrator turns it on.
+        self.reading = False
+        self.reader: Any = None
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.moments = data.get("moments", []) if isinstance(data, dict) else []
+        self.reading = bool(data.get("reading")) if isinstance(data, dict) else False
         await self.async_tidy()
 
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: {"moments": self.moments}, 5)
+        self._store.async_delay_save(lambda: {"moments": self.moments, "reading": self.reading}, 5)
+
+    def has_sensors(self) -> bool:
+        return bool(self._sensors)
+
+    @callback
+    def changed_moment(self, moment: dict[str, Any]) -> None:
+        """A moment got its words: saved, and every open Cameras page gets them."""
+        self._save()
+        self._tell(moment)
+
+    @callback
+    def set_reading(self, on: bool) -> None:
+        self.reading = on
+        self._save()
 
     @callback
     def map_sensors(self) -> None:
@@ -191,6 +209,8 @@ class CameraMoments:
         moment["picture"] = True
         self._save()
         self._tell(moment)
+        if self.reading and self.reader is not None:
+            self.hass.async_create_background_task(self.reader.read(moment), "hadash camera moment words")
 
     def _path(self, moment: dict[str, Any]) -> Path:
         return self.folder / _local_day(moment["at"]).isoformat() / f"{moment['id']}.jpg"
@@ -217,6 +237,8 @@ class CameraMoments:
 
     def shown(self, m: dict[str, Any]) -> dict[str, Any]:
         out = {k: m[k] for k in ("id", "camera", "kind", "at", "end")}
+        if m.get("words"):
+            out["words"] = m["words"]
         if m["picture"]:
             out["picture"] = async_sign_path(self.hass, f"{PICTURE_URL}?id={m['id']}", SIGN_FOR)
         return out
@@ -283,8 +305,12 @@ async def async_setup(hass: HomeAssistant) -> None:
     moments = hass.data[MOMENTS] = CameraMoments(hass)
     await moments.async_load()
     moments.map_sensors()
+    from .camera_ask import Reader  # noqa: PLC0415
+
+    moments.reader = Reader(hass, moments)
     hass.http.register_view(MomentPictureView())
     websocket_api.async_register_command(hass, ws_subscribe)
+    websocket_api.async_register_command(hass, ws_reading)
     hass.bus.async_listen(EVENT_STATE_CHANGED, moments.changed)
 
     @callback
@@ -320,4 +346,28 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 
     connection.subscriptions[msg["id"]] = moments.listen(send)
     connection.send_result(msg["id"])
-    connection.send_message(websocket_api.event_message(msg["id"], {"pro": True, "moments": moments.day(dt_util.now().date())}))
+    from .camera_ask import ai_name  # noqa: PLC0415
+
+    connection.send_message(
+        websocket_api.event_message(
+            msg["id"],
+            {"pro": True, "moments": moments.day(dt_util.now().date()), "reading": moments.reading, "ai": ai_name(hass),
+             "admin": bool(connection.user and connection.user.is_admin)},
+        )
+    )
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/moments/reading", vol.Required("on"): bool})
+@websocket_api.require_admin
+@callback
+def ws_reading(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Ask the cameras: the home's AI reads each new picture (on), or no picture leaves the home (off)."""
+    moments: CameraMoments = hass.data[MOMENTS]
+    moments.set_reading(msg["on"])
+    if moments.reading and moments.reader is not None:
+        # Today's pictures so far get their words too, newest first, so the ribbon fills in at once.
+        today = dt_util.now().date()
+        waiting = [m for m in moments.moments if m["picture"] and not m.get("words") and _local_day(m["at"]) == today]
+        for m in reversed(waiting[-30:]):
+            hass.async_create_background_task(moments.reader.read(m), "hadash camera moment words")
+    connection.send_result(msg["id"], {"reading": moments.reading})
