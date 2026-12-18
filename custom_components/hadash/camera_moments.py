@@ -51,6 +51,9 @@ JOIN = timedelta(seconds=90)
 SHOOT_AFTER = 1.5
 KINDS = ("person", "vehicle", "animal", "package", "doorbell", "motion")
 PICTURED = {"person", "vehicle", "animal", "package", "doorbell"}
+# A camera that tells only "motion" (no person, car or parcel sensor) keeps a picture for its motion too, a few a
+# day: without one, nobody can see or ask who came to that door.
+MOTION_PER_DAY = 30
 
 # Read from the sensor's id and name, as the tablets do (renderer lib/cameraParts.ts).
 _KIND = [
@@ -104,6 +107,7 @@ class CameraMoments:
         self.folder = Path(hass.config.path("hadash", "moments"))
         self._listeners: set[Any] = set()
         self._sensors: dict[str, tuple[str, str]] = {}  # sensor -> (camera, kind)
+        self._motion_only: set[str] = set()
         # Ask the cameras (camera_ask.py): the home's AI reads each picture. Off until an administrator turns it on.
         self.reading = False
         self.reader: Any = None
@@ -150,6 +154,8 @@ class CameraMoments:
             if kind:
                 sensors[entry.entity_id] = (cameras[entry.device_id], kind)
         self._sensors = sensors
+        smart = {cam for cam, kind in sensors.values() if kind != "motion"}
+        self._motion_only = {cam for cam, kind in sensors.values() if kind == "motion"} - smart
 
     @callback
     def changed(self, event: Event) -> None:
@@ -183,11 +189,16 @@ class CameraMoments:
         self.moments.append(moment)
         self._save()
         self._tell(moment)
-        if kind in PICTURED and self._pictured_today(camera) < PER_DAY:
+        if self._wants_picture(camera, kind):
             # A short wait lets the camera catch the visitor, not the empty porch.
             # A background task, so HA cancels it on stop instead of leaving a timer.
             self.hass.async_create_background_task(self._shoot_soon(moment), "hadash camera moment picture")
         return moment
+
+    def _wants_picture(self, camera: str, kind: str) -> bool:
+        if kind in PICTURED:
+            return self._pictured_today(camera) < PER_DAY
+        return kind == "motion" and camera in self._motion_only and self._pictured_today(camera) < MOTION_PER_DAY
 
     def _pictured_today(self, camera: str) -> int:
         today = dt_util.now().date()

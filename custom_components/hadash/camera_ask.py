@@ -87,7 +87,7 @@ def camera_name(hass: HomeAssistant, camera: str) -> str:
 
 def instructions(hass: HomeAssistant, camera: str, kind: str) -> str:
     language = LANGUAGES.get((hass.config.language or "en").split("-")[0], "English")
-    seen = {"doorbell": "the doorbell rang", "package": "it saw a parcel"}.get(kind, f"it saw a {kind}")
+    seen = {"doorbell": "the doorbell rang", "package": "it saw a parcel", "motion": "it saw movement"}.get(kind, f"it saw a {kind}")
     return (
         f"This picture is from the camera \"{camera_name(hass, camera)}\", taken when {seen}. In at most 12 plain "
         "words, say what happens, like \"A delivery driver leaves a box at the door\" or \"The dog walks across the "
@@ -159,7 +159,7 @@ class Reader:
         self._tell_walls(moment)
 
     def _tell_walls(self, moment: dict[str, Any]) -> None:
-        if moment["kind"] not in ("package", "person", "doorbell", "vehicle") or not DELIVERY.search(moment["words"]):
+        if moment["kind"] not in ("package", "person", "doorbell", "vehicle", "motion") or not DELIVERY.search(moment["words"]):
             return
         from .notices import NOTICES  # noqa: PLC0415
 
