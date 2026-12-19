@@ -169,7 +169,8 @@ Cards about one device ("entity" is required, of the kinds given):
 - upkeep: house care, no entity: the furnace filter by real heating hours, parts the devices report (dishwasher
   salt, vacuum filter) and batteries to change, with a Done tap.
 - drive: drive time, no entity: in the hour before, when to leave for the next calendar event with a place
-  (or the drive to work), how long the drive is and the traffic in words. Quiet the rest of the day.
+  (or the drive to work), how long the drive is and the traffic in words. Quiet the rest of the day, or, with a
+  usual drive that has no "be there by" time, the drive there now at any moment.
 
 Room card: type "room", area (an area id or name), optional scenes (scene ids, in order), sceneCount (3),
 exclude (entity ids to leave out), hideScenes, hideAllOff, temperature (a sensor). It shows the room's lights as
