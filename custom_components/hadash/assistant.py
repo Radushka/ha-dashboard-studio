@@ -1399,8 +1399,18 @@ BRIEFING_PROMPT = (
 OPEN_CLASSES = {"door", "garage_door", "window", "opening"}
 
 
-async def day_briefing(hass: HomeAssistant, assistant: str | None) -> dict[str, Any]:
-    """The weather now and for the rest of the day, today's events, and what is open (only shared doors)."""
+def screen_private_calendars(hass: HomeAssistant, device_id: str | None) -> set[str]:
+    """The calendars the asking screen shows only as Busy (its layout's privateCalendars). A speaker or a phone: none."""
+    shown = shown_screen(hass, device_id)
+    if shown is None:
+        return set()
+    layout = next((lay for sid, _name, lay in _layout_screens(hass) if sid == shown[0]), None)
+    return {str(c) for c in (layout or {}).get("privateCalendars") or []}
+
+
+async def day_briefing(hass: HomeAssistant, assistant: str | None, device_id: str | None = None) -> dict[str, Any]:
+    """The weather now and for the rest of the day, today's events, and what is open (only shared doors).
+    A calendar the asking screen keeps private gives only "Busy" and the time, as that screen shows it."""
     from homeassistant.util import dt as dt_util
 
     now = dt_util.now()
@@ -1431,8 +1441,10 @@ async def day_briefing(hass: HomeAssistant, assistant: str | None) -> dict[str, 
                 {"entity_id": calendars, "start_date_time": now.isoformat(), "end_date_time": end.isoformat()},
                 blocking=True, return_response=True,
             )
+            private = screen_private_calendars(hass, device_id)
             events = [
-                {"what": e.get("summary"), "start": e.get("start"), "calendar": cal}
+                {"what": "Busy", "start": e.get("start"), "calendar": "private"} if cal in private
+                else {"what": e.get("summary"), "start": e.get("start"), "calendar": cal}
                 for cal, data in (resp or {}).items() for e in (data or {}).get("events", [])
             ]
             out["events_today"] = sorted(events, key=lambda e: str(e["start"]))[:8]
@@ -1467,7 +1479,7 @@ class BriefingTool(llm.Tool):
             self.annotations = llm.ToolAnnotations(read_only=True, destructive=False, idempotent=True, open_world=False)
 
     async def async_call(self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext) -> Any:
-        return _Tool._result(await day_briefing(hass, llm_context.assistant), False)
+        return _Tool._result(await day_briefing(hass, llm_context.assistant, llm_context.device_id), False)
 
 
 async def _is_admin(hass: HomeAssistant, llm_context: llm.LLMContext) -> bool:
