@@ -84,6 +84,49 @@ def _channel(said: str) -> str | None:
     return None
 
 
+def phrase_key(text: str | None) -> str:
+    """A phrase as words only, in any alphabet: "Новости на русском!" -> "новости на русском"."""
+    return " ".join(re.findall(r"\w+", str(text or "").casefold()))
+
+
+def channel_page(link: str) -> str | None:
+    """The /videos page of a YouTube channel link (@handle, /channel/UC..., /c/name, /user/name), else None."""
+    from urllib.parse import urlparse
+
+    text = str(link or "").strip()
+    if re.fullmatch(r"@[\w.-]{2,60}", text):
+        return f"https://www.youtube.com/{text}/videos"
+    p = urlparse(text if "://" in text else f"https://{text}")
+    host = (p.hostname or "").lower()
+    if host not in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+        return None
+    m = re.match(r"/(@[\w.-]{2,60}|channel/UC[\w-]{10,40}|c/[\w.-]{2,60}|user/[\w.-]{2,60})", p.path)
+    return f"https://www.youtube.com/{m.group(1)}/videos" if m else None
+
+
+async def newest_video(hass: HomeAssistant, channel: str) -> dict[str, Any] | None:
+    """The channel's newest video ({"id", "title"}), read from its page as the Videos card does."""
+    from .const import NEWS
+
+    page = channel_page(channel)
+    store = hass.data.get(NEWS)
+    if page is None or store is None:
+        return None
+    data = await store._read_youtube_page(page, 15)  # noqa: SLF001
+    items = sorted((i for i in data.get("items") or [] if str(i.get("id", "")).startswith("yt:video:")), key=lambda i: -(i.get("published") or 0))
+    if not items:
+        return None
+    return {"id": items[0]["id"][len("yt:video:"):], "title": items[0]["title"]}
+
+
+YOUTUBE_TV = "com.amazon.firetv.youtube"
+
+
+def youtube_command(video_id: str) -> str:
+    link = f"https://www.youtube.com/watch?v={video_id}"
+    return f"am start -a android.intent.action.VIEW -d {shlex.quote(link)} -p {YOUTUBE_TV}"
+
+
 class WatchMemory:
     """The last channel each TV was tuned to, and the last news channel, kept across restarts."""
 
@@ -91,18 +134,48 @@ class WatchMemory:
         self._store: Store[dict[str, Any]] = Store(hass, 1, STORAGE_KEY)
         self.tvs: dict[str, dict[str, Any]] = {}
         self.news: dict[str, Any] | None = None
+        # Saved phrases: "Новости на русском" = the newest video of a YouTube channel.
+        self.phrases: list[dict[str, Any]] = []
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.tvs = {k: v for k, v in (data.get("tvs") or {}).items() if isinstance(v, dict)}
         self.news = data.get("news") if isinstance(data.get("news"), dict) else None
+        self.phrases = [p for p in data.get("phrases") or [] if isinstance(p, dict) and p.get("phrase") and p.get("channel")]
+
+    def _save(self) -> None:
+        self._store.async_delay_save(lambda: {"tvs": self.tvs, "news": self.news, "phrases": self.phrases}, 1)
 
     def tuned(self, tv: str, code: str, label: str) -> None:
         entry = {"code": code, "label": label, "at": int(time.time())}
         self.tvs[tv] = entry
         if CHANNELS.get(code, {}).get("news"):
             self.news = entry
-        self._store.async_delay_save(lambda: {"tvs": self.tvs, "news": self.news}, 1)
+        self._save()
+
+    def add_phrase(self, phrase: str, channel: str, label: str) -> None:
+        key = phrase_key(phrase)
+        self.phrases = [p for p in self.phrases if phrase_key(p["phrase"]) != key]
+        self.phrases.append({"phrase": phrase.strip(), "channel": channel, "label": label.strip() or channel})
+        self._save()
+
+    def remove_phrase(self, phrase: str) -> bool:
+        key = phrase_key(phrase)
+        kept = [p for p in self.phrases if phrase_key(p["phrase"]) != key]
+        changed = len(kept) != len(self.phrases)
+        self.phrases = kept
+        self._save()
+        return changed
+
+    def phrase_for(self, said: str | None) -> dict[str, Any] | None:
+        """The saved phrase in what the person said ("включи новости на русском" holds "новости на русском")."""
+        words = phrase_key(said)
+        best = None
+        for p in self.phrases:
+            key = phrase_key(p["phrase"])
+            if key and (words == key or f" {key} " in f" {words} ") and (best is None or len(key) > len(phrase_key(best["phrase"]))):
+                best = p
+        return best
 
 
 async def memory(hass: HomeAssistant) -> WatchMemory:
@@ -133,6 +206,8 @@ async def watch(hass: HomeAssistant, tv: dict[str, Any], what: str | None) -> di
     if link is None:
         return {"error": "That TV cannot do this."}
     mem = await memory(hass)
+    if saved := mem.phrase_for(what):
+        return await _play_newest(hass, link, saved)
     want = understand(what)
     if want["kind"] == "news":
         last = mem.news or next(({"code": c, "label": ch["label"]} for c, ch in CHANNELS.items() if ch.get("news")), None)
@@ -151,3 +226,33 @@ async def watch(hass: HomeAssistant, tv: dict[str, Any], what: str | None) -> di
     if want["kind"] == "channel" and not want.get("guess"):
         mem.tuned(tv["id"], want["code"], want["label"])
     return {"result": f"{want['label']} is coming on.", "watching": want["label"]}
+
+
+async def _play_newest(hass: HomeAssistant, link: Any, saved: dict[str, Any]) -> dict[str, Any]:
+    from .news import NewsError
+    from .tvremote import KEYS
+    from .send import VIDEO_ID
+
+    try:
+        video = await newest_video(hass, saved["channel"])
+    except NewsError:
+        video = None
+    if video is None or not VIDEO_ID.match(video["id"]):
+        return {"error": f"I could not find a new video from {saved['label']} just now."}
+    try:
+        await link.shell(f"input keyevent {KEYS['wake']}; {youtube_command(video['id'])}", 8.0)
+    except Exception:  # noqa: BLE001
+        return {"error": "The TV did not answer."}
+    return {"result": f"Playing the newest from {saved['label']}.", "watching": saved["label"], "video": video["title"]}
+
+
+def phrases_prompt(hass: HomeAssistant) -> str | None:
+    """The saved phrases, for the assistant: so "Новости на русском" goes to tv_control watch."""
+    mem: WatchMemory | None = hass.data.get(STORE)
+    if not mem or not mem.phrases:
+        return None
+    listed = "; ".join(f"\u00ab{p['phrase']}\u00bb = the newest video of {p['label']}" for p in mem.phrases)
+    return (
+        f"Saved TV phrases: {listed}. When the person says one of them, in any words close to it, call tv_control "
+        "with action watch and what = that phrase exactly as saved. Answer in the person's language, in a few words."
+    )

@@ -1907,8 +1907,8 @@ TV_PROMPT = (
     "The TV itself and its apps (Netflix, YouTube, Apple TV, Prime Video...) are worked with tv_control: pause, "
     "resume, skip (seconds, negative to go back), louder, quieter, volume (level 0 to 100), mute, unmute, turn_on, "
     "turn_off, home, back, show_remote (opens the TV's touch pad remote on the tablet the person talks to), "
-    "watch (what: a channel like CNN, an app like Fibe TV or Prime Video, 'news', or left out for the last "
-    "channel; for 'let's watch CNN', 'put on some news', 'turn on the TV where I was'). "
+    "watch (what: a channel like CNN, an app like Fibe TV or Prime Video, 'news', a saved TV phrase, or left out "
+    "for the last channel; for 'let's watch CNN', 'put on some news', 'turn on the TV where I was'). "
     "Use video_control only for a video in the dashboard's own player. Leave tv out unless the person names a TV; "
     "then the TV tile of their screen, or the TV that plays, is used. A volume word without a TV name (louder, "
     "quieter, volume 30, mute) also goes to tv_control with tv left out: it changes the music or speaker that plays "
@@ -2078,6 +2078,49 @@ async def play_music(hass: HomeAssistant, device_id: str | None, what: str | Non
     return await spotify_play(hass, area_of_device(hass, device_id), what, room)
 
 
+async def tv_phrases(hass: HomeAssistant, action: str, phrase: str | None, channel: str | None, name: str | None) -> dict[str, Any]:
+    """Saved TV phrases: say the phrase, and the TV in the room plays the newest video of a YouTube channel."""
+    from .tvwatch import channel_page, memory
+
+    mem = await memory(hass)
+    if action == "add":
+        if not phrase or not channel_page(channel or ""):
+            return {"error": "Give a phrase and a YouTube channel link, such as https://www.youtube.com/@name."}
+        mem.add_phrase(phrase, channel or "", name or "")
+        return {"result": "Saved.", "phrases": mem.phrases}
+    if action == "remove":
+        return {"result": "Removed." if phrase and mem.remove_phrase(phrase) else "There was no such phrase.", "phrases": mem.phrases}
+    return {"phrases": mem.phrases}
+
+
+class TvPhrasesTool(llm.Tool):
+    """For an admin: the saved TV phrases."""
+
+    name = "tv_phrases"
+    description = (
+        "Saved TV phrases: when someone says the phrase, the TV in their room plays the newest video of a YouTube "
+        "channel (\"Новости на русском\" = the newest video of a news channel). action: list, add (phrase, channel: "
+        "the channel's YouTube link, name: what to call it), remove (phrase). Save one entry per phrase; several "
+        "phrases may share a channel."
+    )
+    integration = DOMAIN
+    parameters = vol.Schema(
+        {
+            vol.Required("action"): vol.In(["list", "add", "remove"]),
+            vol.Optional("phrase"): vol.All(str, vol.Length(max=80)),
+            vol.Optional("channel"): vol.All(str, vol.Length(max=200)),
+            vol.Optional("name"): vol.All(str, vol.Length(max=60)),
+        }
+    )
+
+    async def async_call(self, hass: HomeAssistant, tool_input: llm.ToolInput, llm_context: llm.LLMContext) -> Any:
+        if not await _is_admin(hass, llm_context):
+            return {"error": "Only an admin can change the saved phrases."}
+        a = tool_input.tool_args
+        data = await tv_phrases(hass, a["action"], a.get("phrase"), a.get("channel"), a.get("name"))
+        return _Tool._result(data, "error" in data)
+
+
 class MusicTool(llm.Tool):
     """Spotify by voice: a playlist, album or artist by its name, in the room of the person (Pro)."""
 
@@ -2184,6 +2227,12 @@ class DashboardStudioAPI(llm.API):
                                  VideosTool(), PlayVideoTool(), VideoControlTool(), TvControlTool(), OpenOnScreenTool(),
                                  ShowChartTool()]
         prompt = f"{SHOW_CHART_PROMPT}\n\n{NEWS_PROMPT}\n\n{WEATHER_PROMPT}\n\n{HISTORY_PROMPT}\n\n{BRIEFING_PROMPT}\n\n{VIDEO_PROMPT}\n\n{TV_PROMPT}\n\n{OPEN_PROMPT}"
+        # Saved TV phrases ("Новости на русском" = a channel's newest video), tvwatch.py.
+        from .tvwatch import memory as watch_memory, phrases_prompt
+
+        await watch_memory(self.hass)
+        if phrases := phrases_prompt(self.hass):
+            prompt = f"{prompt}\n\n{phrases}"
         # Calendar events and reminders by voice, for everyone (calendar_tools.py): Home Assistant only reads them.
         from .calendar_tools import PROMPT as CALENDAR_PROMPT, calendar_tools
 
@@ -2220,7 +2269,7 @@ class DashboardStudioAPI(llm.API):
             prompt = f"{prompt}\n\n{SPEAKER_PROMPT.format(name=speaker)}"
         if await _is_admin(self.hass, llm_context):
             tools += [OverviewTool(), CardTypesTool(), FindDevicesTool(), GetScreenTool(), SaveScreenTool(),
-                      AddScreenTool(), SetScreenLookTool(), FindSettingTool(), ChangeSettingTool()]
+                      AddScreenTool(), SetScreenLookTool(), FindSettingTool(), ChangeSettingTool(), TvPhrasesTool()]
             prompt = f"{PROMPT}\n\n{prompt}"
             # Studio Helper (helper.py): explain the home and make new automations, with a preview, a yes and Undo.
             from .helper import HELPER, PROMPT as HELPER_PROMPT, helper_tools

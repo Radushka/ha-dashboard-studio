@@ -7,6 +7,9 @@ moment without a picture: trees and shadows would fill the disk. The Cameras pag
 tap on a mark shows that moment's picture in the big spot.
 
 Pictures are small (640 px JPEG), at most PER_DAY per camera per day, and deleted after KEEP_DAYS days.
+
+Free keeps the moments without pictures: the ribbon's marks and its summary. Pro adds the pictures. A moment while
+nobody was home is marked "away", so the wall can say what came by while the family was out.
 """
 
 from __future__ import annotations
@@ -176,8 +179,6 @@ class CameraMoments:
 
     @callback
     def add(self, camera: str, kind: str, at: datetime) -> dict[str, Any] | None:
-        if not self.pro():
-            return None
         # The same thing at the same camera a moment ago: the moment only grows.
         for m in reversed(self.moments[-40:]):
             if m["camera"] == camera and m["kind"] == kind and at - datetime.fromisoformat(m["end"]) < JOIN:
@@ -186,14 +187,22 @@ class CameraMoments:
                 self._tell(m)
                 return m
         moment = {"id": secrets.token_hex(6), "camera": camera, "kind": kind, "at": at.isoformat(), "end": at.isoformat(), "picture": False}
+        if self._everyone_out():
+            moment["away"] = True
         self.moments.append(moment)
         self._save()
         self._tell(moment)
-        if self._wants_picture(camera, kind):
+        if self.pro() and self._wants_picture(camera, kind):
             # A short wait lets the camera catch the visitor, not the empty porch.
             # A background task, so HA cancels it on stop instead of leaving a timer.
             self.hass.async_create_background_task(self._shoot_soon(moment), "hadash camera moment picture")
         return moment
+
+    def _everyone_out(self) -> bool:
+        """The home has people in Home Assistant and each of them is out: not_home or in another zone. A person with
+        no tracker ("unknown") may well be home, so the house does not count as empty then."""
+        people = self.hass.states.async_all("person")
+        return bool(people) and all(p.state not in ("home", "unknown", "unavailable", "") for p in people)
 
     def _wants_picture(self, camera: str, kind: str) -> bool:
         if kind in PICTURED:
@@ -250,7 +259,9 @@ class CameraMoments:
         out = {k: m[k] for k in ("id", "camera", "kind", "at", "end")}
         if m.get("words"):
             out["words"] = m["words"]
-        if m["picture"]:
+        if m.get("away"):
+            out["away"] = True
+        if m["picture"] and self.pro():
             out["picture"] = async_sign_path(self.hass, f"{PICTURE_URL}?id={m['id']}", SIGN_FOR)
         return out
 
@@ -342,14 +353,9 @@ async def async_setup(hass: HomeAssistant) -> None:
 @websocket_api.websocket_command({vol.Required("type"): "hadash/moments/subscribe"})
 @callback
 def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Today's moments now, then each new or grown moment as it happens."""
+    """Today's and yesterday's moments now, then each new or grown moment as it happens. Free: no pictures."""
     moments: CameraMoments = hass.data[MOMENTS]
-    # The first list comes as an event too: the tablets' websocket library passes on events only.
-    if not moments.pro():
-        connection.subscriptions[msg["id"]] = lambda: None
-        connection.send_result(msg["id"])
-        connection.send_message(websocket_api.event_message(msg["id"], {"pro": False, "moments": []}))
-        return
+    pro = moments.pro()
 
     @callback
     def send(moment: dict[str, Any]) -> None:
@@ -359,10 +365,13 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     connection.send_result(msg["id"])
     from .camera_ask import ai_name  # noqa: PLC0415
 
+    today = dt_util.now().date()
+    # The first list comes as an event too: the tablets' websocket library passes on events only.
     connection.send_message(
         websocket_api.event_message(
             msg["id"],
-            {"pro": True, "moments": moments.day(dt_util.now().date()), "reading": moments.reading, "ai": ai_name(hass),
+            {"pro": pro, "moments": moments.day(today), "yesterday": moments.day(today - timedelta(days=1)),
+             "sensors": moments.has_sensors(), "reading": pro and moments.reading, "ai": ai_name(hass) if pro else None,
              "admin": bool(connection.user and connection.user.is_admin)},
         )
     )
