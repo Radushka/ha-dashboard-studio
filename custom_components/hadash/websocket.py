@@ -20,7 +20,7 @@ from .assistant import conversation_agents
 from .const import DOMAIN, DRAFT, PRO
 from .draft import DraftStore, set_view
 from .eufy import ws_eufy_sleep
-from .eufy_live import ws_eufy_live
+from .eufy_live import ws_eufy_live, ws_eufy_pictures
 from .firetv import ws_tv_find, ws_tv_forget, ws_tv_setup, ws_tv_update_app
 from .tvremote import ws_tv_key, ws_tv_remotes, ws_tv_watch
 from .layout import LayoutStore
@@ -89,6 +89,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_secure_url)
     websocket_api.async_register_command(hass, ws_eufy_sleep)
     websocket_api.async_register_command(hass, ws_eufy_live)
+    websocket_api.async_register_command(hass, ws_eufy_pictures)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/layout"})

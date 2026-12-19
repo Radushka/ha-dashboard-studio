@@ -29,6 +29,7 @@ What the owner does instead:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -47,6 +48,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .eufy import EUFY, _camera, _not_running
 
@@ -453,6 +455,80 @@ class Live:
             await asyncio.sleep(0.5)
 
 
+class Pictures:
+    """When each Eufy camera's picture really changed, for the picture's age on the screens.
+
+    The Front Door, 19 Dec 2026: the tile said "1 min ago" over a picture from 4:22 AM. Eufy keeps the camera's
+    picture from its last live video only; a detection's picture goes to the separate event image entity, and a
+    wake whose video never arrives ("no data for 5 seconds") changes the camera's state but not its picture. So
+    neither the event image's time nor the camera's last change is the time of the picture on screen.
+    The owner looks at the picture itself each time a video ends: a new picture gets the time of that moment, the
+    same picture keeps its old time. On the first look (Home Assistant started) Eufy shows its last event
+    picture, so that picture gets the event image's time."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self.at: dict[str, float] = {}
+        self.sums: dict[str, str] = {}
+        self.subs: dict[int, Callable[[dict[str, Any]], None]] = {}
+        self._next = 0
+
+    def message(self) -> dict[str, Any]:
+        return {"pictures": {entity_id: round(at * 1000) for entity_id, at in self.at.items()}}
+
+    def join(self, send: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+        self._next += 1
+        key = self._next
+        self.subs[key] = send
+        send(self.message())
+        return lambda: self.subs.pop(key, None) and None
+
+    def event_picture_time(self, entity_id: str) -> float | None:
+        """The time of Eufy's last event picture: the state of the image entity on the camera's device."""
+        reg = er.async_get(self.hass)
+        entry = reg.async_get(entity_id)
+        if entry is None or entry.device_id is None:
+            return None
+        for e in er.async_entries_for_device(reg, entry.device_id):
+            if e.domain != "image":
+                continue
+            state = self.hass.states.get(e.entity_id)
+            at = dt_util.parse_datetime(state.state) if state is not None else None
+            if at is not None:
+                return at.timestamp()
+        return None
+
+    async def look(self, entity_id: str, fresh_start: bool = False) -> None:
+        """Look at the camera's picture now. fresh_start: the camera has just come (back) to Home Assistant, so a
+        changed picture is Eufy's event picture, not a frame from a video."""
+        camera = _camera(self.hass, entity_id)
+        if camera is None or not hasattr(camera, "async_camera_image"):
+            return
+        try:
+            image = await camera.async_camera_image()
+        except Exception:  # noqa: BLE001 - no picture now: keep what we know
+            return
+        if not image:
+            return
+        digest = hashlib.sha1(bytes(image)).hexdigest()
+        old = self.sums.get(entity_id)
+        self.sums[entity_id] = digest
+        if old == digest:
+            return
+        at = self.event_picture_time(entity_id) if old is None or fresh_start else time.time()
+        if at is None:
+            return
+        self.at[entity_id] = at
+        msg = self.message()
+        for send in list(self.subs.values()):
+            send(msg)
+
+    async def look_all(self) -> None:
+        for entity_id in eufy_cameras(self.hass):
+            if entity_id not in self.sums:
+                await self.look(entity_id)
+
+
 class Lives:
     """Every Eufy camera's Live, one video per HomeBase, the sweeper, and the early wake on a ring or a person."""
 
@@ -462,6 +538,7 @@ class Lives:
         self.links = Links(hass)
         self.unwatched_since: dict[str, float] = {}
         self.swept_at: dict[str, float] = {}
+        self.pictures = Pictures(hass)
 
     def get(self, entity_id: str) -> Live:
         live = self.lives.get(entity_id)
@@ -552,10 +629,27 @@ class Lives:
             await live.sleep(way_of(self.hass, entity_id))
 
     @callback
+    @callback
+    def _camera_changed(self, entity_id: str, old: Any, new: Any) -> None:
+        """A Eufy camera's video ended (its picture may be new), or the camera came back to Home Assistant."""
+        if new is None or new.state in ("streaming", "unavailable", "unknown"):
+            return
+        before = old.state if old is not None else None
+        if before not in ("streaming", None, "unavailable", "unknown"):
+            return
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None or entry.platform != EUFY:
+            return
+        fresh_start = before != "streaming"
+        self.hass.async_create_background_task(self.pictures.look(entity_id, fresh_start), f"hadash eufy picture {entity_id}")
+
     def async_start(self) -> Callable[[], None]:
         @callback
         def changed(event: Event) -> None:
             entity_id: str = event.data.get("entity_id", "")
+            if entity_id.startswith("camera."):
+                self._camera_changed(entity_id, event.data.get("old_state"), event.data.get("new_state"))
+                return
             if not entity_id.startswith("binary_sensor.") or not any(w in entity_id for w in EARLY_WORDS):
                 return
             new = event.data.get("new_state")
@@ -575,6 +669,14 @@ class Lives:
 
         async def sweep(_now: Any) -> None:
             await self.sweep()
+
+        async def first_look(_event: Any = None) -> None:
+            await self.pictures.look_all()
+
+        if self.hass.is_running:
+            self.hass.async_create_background_task(first_look(), "hadash eufy first picture look")
+        else:
+            self.hass.bus.async_listen_once("homeassistant_started", first_look)
 
         stops = [
             self.hass.bus.async_listen(EVENT_STATE_CHANGED, changed),
@@ -637,3 +739,20 @@ def ws_eufy_live(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         connection.subscriptions[msg["id"]] = lambda: None
         return
     connection.subscriptions[msg["id"]] = live.join(send, msg["picture"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/eufy/pictures"})
+@callback
+def ws_eufy_pictures(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """When each Eufy camera's picture really changed: {"pictures": {entity_id: milliseconds}}, sent at once and
+    again after each change. A camera that is missing has no known time yet."""
+
+    @callback
+    def send(event: dict[str, Any]) -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], event))
+
+    pictures = lives(hass).pictures
+    connection.send_result(msg["id"])
+    connection.subscriptions[msg["id"]] = pictures.join(send)
+    if any(entity_id not in pictures.sums for entity_id in eufy_cameras(hass)):
+        hass.async_create_background_task(pictures.look_all(), "hadash eufy picture look")

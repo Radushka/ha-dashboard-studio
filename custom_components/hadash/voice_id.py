@@ -15,7 +15,8 @@ cold, the morning voice), up to LEARNED of them. A person who is away (their pho
 ruled out, because phones are sometimes wrong.
 
 The model (CAM++ by 3D-Speaker, Apache 2.0, trained on VoxCeleb, CC BY 4.0) is fetched once from the sherpa-onnx
-project on GitHub, the first time someone teaches a voice, and checked against its fingerprint.
+project, the first time someone teaches a voice: from our copy on lukaps.com, else from GitHub, and checked
+against its fingerprint either way.
 
 Stored: {"people": {"person.angela": {"taught": [base64 float16 x 512, ...], "learned": [...], "at": iso,
 "heard": int}}}.
@@ -50,7 +51,12 @@ VOICE_ID = "hadash_voice_id"
 STORAGE_KEY = "hadash.voice_id"
 
 MODEL = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
-SOURCE = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/{MODEL}"
+# Our own copy on lukaps.com first, so the feature never depends on another project's release page; the original
+# at sherpa-onnx on GitHub second. Both must match the same fingerprint.
+SOURCES = (
+    f"https://lukaps.com/software/models/voice/{MODEL}",
+    f"https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/{MODEL}",
+)
 SHA256 = "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
 SIZE = 29596979
 
@@ -155,6 +161,25 @@ class VoiceModel:
 
         return Graph(self.path.read_bytes())
 
+    async def _fetch(self) -> bytes | None:
+        """The model from the first source that gives the right bytes; None when none does."""
+        problems = []
+        for source in SOURCES:
+            try:
+                async with async_get_clientsession(self._hass).get(source, timeout=180) as r:
+                    r.raise_for_status()
+                    data = await r.read()
+            except Exception as err:  # noqa: BLE001 - any failure: the next source, then the next teaching
+                problems.append(f"{source.split('/')[2]}: {err or type(err).__name__}")
+                continue
+            if len(data) == SIZE and hashlib.sha256(data).hexdigest() == SHA256:
+                self.failed = ""
+                return data
+            problems.append(f"{source.split('/')[2]}: fingerprint")
+        self.failed = "; ".join(problems)
+        _LOGGER.warning("Could not fetch the voice model: %s", self.failed)
+        return None
+
     @property
     def ready(self) -> bool:
         return self._graph is not None
@@ -169,17 +194,8 @@ class VoiceModel:
             if not await self._hass.async_add_executor_job(self._good):
                 if not fetch:
                     return None
-                try:
-                    async with async_get_clientsession(self._hass).get(SOURCE, timeout=180) as r:
-                        r.raise_for_status()
-                        data = await r.read()
-                except Exception as err:  # noqa: BLE001 - any failure: the next teaching tries again
-                    self.failed = str(err) or type(err).__name__
-                    _LOGGER.warning("Could not fetch the voice model: %s", self.failed)
-                    return None
-                if len(data) != SIZE or hashlib.sha256(data).hexdigest() != SHA256:
-                    self.failed = "fingerprint"
-                    _LOGGER.warning("The voice model from GitHub did not match its fingerprint; not kept")
+                data = await self._fetch()
+                if data is None:
                     return None
                 await self._hass.async_add_executor_job(self._keep, data)
                 _LOGGER.info("Voice model kept in %s", self.path)
