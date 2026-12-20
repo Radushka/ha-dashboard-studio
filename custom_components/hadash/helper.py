@@ -57,6 +57,19 @@ LOOP_LIMIT = 20
 LOOP_SECONDS = 3600
 MAX_EXPLAIN = 30
 MAX_PROBLEMS = 15
+# "Try it first": a new automation first runs quietly. Its triggers and conditions are real, but in place of its
+# actions it only fires this event, so the Changes list (and the wall) can say "Last night at 11:40, this would have
+# turned on the porch light." One tap makes it real: the real actions are written then.
+TRIAL_EVENT = "hadash_helper_trial"
+KEEP_WOULD = 5
+
+
+def quiet(config: dict[str, Any], change_id: str) -> dict[str, Any]:
+    """The automation as it tries it first: the same triggers and conditions, and only a note in place of actions."""
+    out = {k: v for k, v in config.items() if k not in ("action", "actions")}
+    out["actions"] = [{"event": TRIAL_EVENT, "event_data": {"change": change_id}}]
+    out["description"] = f"{config.get('description') or ''} Trying it first: it does nothing yet.".strip()
+    return out
 
 PROMPT = """You are also Studio Helper. You help the person set up and fix their Home Assistant, in plain words.
 1. To explain why something happened ("why did the porch light stay on?"), call home_explain with the device's
@@ -557,8 +570,13 @@ class HelperStore:
             )
         return matches[0], {"id": item_id}
 
+    def trial_of(self, item_id: str | None) -> dict[str, Any] | None:
+        """The change of an automation that still tries it first."""
+        return next((c for c in self.changes if item_id and c.get("trial") and not c.get("undone") and c.get("item_id") == item_id), None)
+
     async def async_propose(
-        self, actor: Actor, summary: str, kind: str, op: str, config: dict[str, Any] | None, target: str | None = None
+        self, actor: Actor, summary: str, kind: str, op: str, config: dict[str, Any] | None, target: str | None = None,
+        try_first: bool = False, would: str | None = None,
     ) -> dict[str, Any]:
         summary = " ".join(str(summary or "").split())
         if not summary:
@@ -586,6 +604,9 @@ class HelperStore:
             old = next((dict(i) for i in current if isinstance(i, dict) and i.get("id") == target_id), None)
             if old is None:
                 raise HelperProblem(f"That {KINDS[kind]['word']} is not in {KINDS[kind]['file']}, so Studio Helper cannot change it.")
+            if (trial := self.trial_of(target_id)) is not None:
+                # Still trying it first: the change is to what it will really do.
+                old = {k: v for k, v in (trial.get("new") or {}).items() if k != "id"}
         if op == "remove":
             ids = entities_in(old) if kind == "automation" else list((old or {}).get("entities") or {})
             new = None
@@ -629,7 +650,11 @@ class HelperStore:
         # At a wall tablet, everything waits for an administrator's phone (or the studio): the wall never guesses
         # who is in front of it.
         needs_approval = bool(actor.wall)
-        return self._remember(actor, summary, kind, op, new, target_id, old, names_of(self.hass, ids), differs, needs_approval)
+        p = self._remember(actor, summary, kind, op, new, target_id, old, names_of(self.hass, ids), differs, needs_approval)
+        if kind == "automation" and op == "new" and try_first:
+            p["try_first"] = True
+            p["would"] = " ".join(str(would or "").split())[:160] or None
+        return p
 
     async def _propose_helper(
         self, actor: Actor, summary: str, op: str, config: dict[str, Any] | None, target: str | None
@@ -900,7 +925,16 @@ class HelperStore:
             if op == "remove":
                 current = await self.hass.async_add_executor_job(self._read, kind)
                 index = next((n for n, i in enumerate(current) if isinstance(i, dict) and i.get("id") == item_id), None)
-            backup = await self._change_file(kind, item_id, proposal["config"], change_id)
+            written = proposal["config"]
+            trial_of = self.trial_of(item_id) if kind == "automation" and op == "edit" else None
+            if proposal.get("try_first"):
+                written = quiet(written, change_id)
+            elif trial_of is not None:
+                # A change while it still tries it first: it keeps trying, with the new actions kept for later.
+                written = quiet(written, trial_of["id"])
+            backup = await self._change_file(kind, item_id, written, change_id)
+            if trial_of is not None:
+                trial_of["new"] = proposal["config"]
             entity_id = self._entity_of(kind, item_id) if op != "remove" else None
         proposal["applied"] = True
         from homeassistant.components import persistent_notification
@@ -928,6 +962,10 @@ class HelperStore:
             "undone": None,
             "note": None,
         }
+        if proposal.get("try_first"):
+            change.update({"trial": True, "would": [], "would_text": proposal.get("would")})
+        if kind == "automation" and op == "edit" and (t := self.trial_of(item_id)) is not None:
+            change["trial_of"] = t["id"]
         self.changes.append(change)
         self._save()
         return change
@@ -969,12 +1007,48 @@ class HelperStore:
                 self._forget(kind, item_id)
             else:
                 await self._change_file(kind, item_id, None, f"undo-{change['id']}")
+        elif change.get("trial_of") and (t := self.trial_of(item_id)) is not None and t["id"] == change["trial_of"]:
+            # It still tries it first: the old actions come back as the ones kept for later.
+            t["new"] = change.get("old")
+            await self._change_file(kind, item_id, quiet(change.get("old") or {}, t["id"]), f"undo-{change['id']}")
         else:
             # A change or a removal: the old setup comes back, just as it was, where it was.
             await self._change_file(kind, item_id, change.get("old"), f"undo-{change['id']}", change.get("index"))
         change["undone"] = _now().isoformat()
         self._save()
         return change
+
+    # --- try it first ---
+
+    async def async_make_real(self, change_id: str) -> dict[str, Any]:
+        """One tap: the automation that tried it first now really does it."""
+        change = next((c for c in self.changes if c["id"] == change_id and c.get("trial") and not c.get("undone")), None)
+        if change is None:
+            raise HelperProblem("That is not trying it first any more.")
+        item_id = change["item_id"]
+        current = await self.hass.async_add_executor_job(self._read, "automation")
+        if not any(isinstance(i, dict) and i.get("id") == item_id for i in current):
+            change["trial"] = False
+            change["note"] = "It was removed in Home Assistant."
+            self._save()
+            raise HelperProblem("It was removed in Home Assistant, so there is nothing to make real.")
+        await self._change_file("automation", item_id, change["new"], f"real-{change_id}")
+        change["trial"] = False
+        change["real_at"] = _now().isoformat()
+        self._save()
+        return change
+
+    @callback
+    def async_start_trials(self) -> Callable[[], None]:
+        @callback
+        def would(event: Event) -> None:
+            change = next((c for c in self.changes if c["id"] == event.data.get("change") and c.get("trial") and not c.get("undone")), None)
+            if change is None:
+                return
+            change["would"] = [*change.get("would", []), _now().isoformat()][-KEEP_WOULD:]
+            self._save()
+
+        return self.hass.bus.async_listen(TRIAL_EVENT, would)
 
     # --- the loop guard ---
 
@@ -1108,8 +1182,14 @@ def automations(hass: HomeAssistant, text: str | None, automation: str | None) -
             return {"error": f"No automation matches {automation}."}
         entity = component.get_entity(matches[0]) if component is not None else None
         state = hass.states.get(matches[0])
-        return {"entity_id": matches[0], "name": state.name if state else matches[0], "on": bool(state and state.state == "on"),
-                "says": describe(hass, getattr(entity, "raw_config", None))["text"], "config": getattr(entity, "raw_config", None)}
+        config = getattr(entity, "raw_config", None)
+        store = hass.data.get(HELPER)
+        trial = store.trial_of(state.attributes.get("id") if state else None) if store else None
+        out = {"entity_id": matches[0], "name": state.name if state else matches[0], "on": bool(state and state.state == "on")}
+        if trial is not None:
+            config = trial.get("new")
+            out["trying_it_first"] = "It runs quietly: it only notes what it would do until the person makes it real."
+        return {**out, "says": describe(hass, config)["text"], "config": config}
     want = (text or "").lower()
     out = []
     for state in hass.states.async_all("automation"):
@@ -1227,6 +1307,10 @@ def _proposed(store: HelperStore, p: dict[str, Any]) -> dict[str, Any]:
     if p.get("differs"):
         out["also_changes"] = p["differs"]
         out["tell"] = "Name each part in also_changes that the person did not ask to change, before asking for a yes."
+    if p.get("try_first"):
+        out["tries_it_first"] = ("Tell the person that it first runs quietly for a few days and changes nothing; Dashboard "
+                                 "Studio then says when it would have run, and one tap makes it real. To make it real at "
+                                 "once, propose again with try_first false.")
     if p["needs_approval"]:
         out["status"] = ("sent to the administrators' phones and to Dashboard Studio for a yes; nothing changes until "
                          "an administrator approves it")
@@ -1246,14 +1330,23 @@ class ProposeTool(_HelperTool):
         "Propose a new automation, or a changed version of an existing one. It changes nothing yet. summary: one "
         "plain sentence for the person, in their language. automation: the whole automation (alias, triggers, "
         "conditions, actions) with real entity ids. replace (optional): the name of the existing automation this "
-        "replaces; read it first with home_automations and keep what the person did not ask to change."
+        "replaces; read it first with home_automations and keep what the person did not ask to change. A new one "
+        "tries it first (try_first, true unless the person wants it real at once): it runs quietly for a few days and "
+        "only notes when it would have run. would: what it does, in the past tense, for that note, such as "
+        "\"turned on the porch light\"."
     )
-    parameters = vol.Schema({vol.Required("summary"): str, vol.Required("automation"): dict, vol.Optional("replace"): str})
+    parameters = vol.Schema({
+        vol.Required("summary"): str, vol.Required("automation"): dict, vol.Optional("replace"): str,
+        vol.Optional("try_first", default=True): bool, vol.Optional("would"): str,
+    })
 
     async def run(self, hass, args, actor, llm_context):
         store: HelperStore = hass.data[HELPER]
         op = "edit" if args.get("replace") else "new"
-        return _proposed(store, await store.async_propose(actor, args.get("summary", ""), "automation", op, args.get("automation"), args.get("replace")))
+        return _proposed(store, await store.async_propose(
+            actor, args.get("summary", ""), "automation", op, args.get("automation"), args.get("replace"),
+            try_first=bool(args.get("try_first", True)), would=args.get("would"),
+        ))
 
 
 class ProposeRemovalTool(_HelperTool):
@@ -1407,7 +1500,13 @@ async def async_setup_helper(hass: HomeAssistant) -> None:
     store = HelperStore(hass)
     await store.async_load()
     hass.data[HELPER] = store
-    stop = store.async_start_guard()
+    stop_guard = store.async_start_guard()
+    stop_trials = store.async_start_trials()
+
+    def stop() -> None:
+        stop_guard()
+        stop_trials()
+
     from .helper_morning import async_start_morning
 
     stop_morning = async_start_morning(hass, store)

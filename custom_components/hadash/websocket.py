@@ -76,6 +76,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_helper_approve)
     websocket_api.async_register_command(hass, ws_helper_dismiss)
     websocket_api.async_register_command(hass, ws_helper_check)
+    websocket_api.async_register_command(hass, ws_helper_real)
     websocket_api.async_register_command(hass, ws_tv_find)
     websocket_api.async_register_command(hass, ws_tv_setup)
     websocket_api.async_register_command(hass, ws_tv_forget)
@@ -657,3 +658,18 @@ async def ws_helper_check(hass: HomeAssistant, connection: websocket_api.ActiveC
     from .helper_morning import async_check
 
     connection.send_result(msg["id"], await async_check(hass, hass.data[HELPER], tell=False))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/real", vol.Required("change"): str})
+@websocket_api.async_response
+async def ws_helper_real(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Try it first ends: the automation really does it from now on."""
+    from .helper import HELPER, HelperProblem
+
+    try:
+        await hass.data[HELPER].async_make_real(msg["change"])
+    except HelperProblem as err:
+        connection.send_error(msg["id"], "cannot_make_real", str(err))
+        return
+    connection.send_result(msg["id"])

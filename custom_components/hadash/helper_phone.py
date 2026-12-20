@@ -146,7 +146,12 @@ def wall_view(store: HelperStore) -> dict[str, Any]:
         {"id": p["id"], "summary": p["summary"], "at": p["at"], "from": p.get("from"), "morning": p.get("morning", False)}
         for p in data["pending"] if p["needs_approval"]
     ]
-    return {"pending": pending, "today": changes[:TODAY_MAX]}
+    # Try it first: an administrator already said yes to these, so the wall may make one real (never undo it).
+    trying = [
+        {"id": c["id"], "summary": c["summary"], "would_text": c.get("would_text"), "last": c["would"][-1]}
+        for c in data["changes"] if c.get("trial") and not c.get("undone") and c.get("would")
+    ]
+    return {"pending": pending, "today": changes[:TODAY_MAX], "trying": trying[:TODAY_MAX]}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/helper/wall/subscribe"})
@@ -182,6 +187,20 @@ async def ws_wall_ask(hass: HomeAssistant, connection: websocket_api.ActiveConne
     connection.send_result(msg["id"], {"phones": phones, "again": True})
 
 
+@websocket_api.websocket_command({vol.Required("type"): "hadash/helper/wall/real", vol.Required("change"): str})
+@websocket_api.async_response
+async def ws_wall_real(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """One tap at the wall: an automation an administrator approved to try first now really does it."""
+    store: HelperStore = hass.data[HELPER]
+    try:
+        await store.async_make_real(msg["change"])
+    except HelperProblem as err:
+        connection.send_error(msg["id"], "cannot_make_real", str(err))
+        return
+    connection.send_result(msg["id"])
+
+
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_wall_subscribe)
     websocket_api.async_register_command(hass, ws_wall_ask)
+    websocket_api.async_register_command(hass, ws_wall_real)

@@ -1209,7 +1209,24 @@ def automation_config(hass: HomeAssistant, eid: str) -> dict[str, Any] | None:
     component = hass.data.get("automation")
     entity = component.get_entity(eid) if component is not None and hasattr(component, "get_entity") else None
     config = getattr(entity, "raw_config", None)
-    return config if isinstance(config, dict) else None
+    return real_config(hass, config) if isinstance(config, dict) else None
+
+
+def real_config(hass: HomeAssistant, config: dict[str, Any]) -> dict[str, Any]:
+    """While an automation tries it first, the manual tells what it will really do, not the quiet note."""
+    actions = config.get("actions", config.get("action"))
+    first = actions[0] if isinstance(actions, list) and len(actions) == 1 else actions
+    if not isinstance(first, dict):
+        return config
+    from .helper import HELPER, TRIAL_EVENT
+
+    if first.get("event") != TRIAL_EVENT:
+        return config
+    store = hass.data.get(HELPER)
+    change_id = (first.get("event_data") or {}).get("change")
+    change = next((c for c in getattr(store, "changes", []) if c.get("id") == change_id), None)
+    real = change.get("new") if change else None
+    return real if isinstance(real, dict) else config
 
 
 def automations(hass: HomeAssistant, quiet: bool = False) -> list[dict[str, Any]]:

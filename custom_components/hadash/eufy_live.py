@@ -273,9 +273,12 @@ class Links:
 
 
 class Viewer:
-    def __init__(self, send: Callable[[dict[str, Any]], None], picture: bool) -> None:
+    def __init__(self, send: Callable[[dict[str, Any]], None], picture: bool, warm: bool = False) -> None:
         self.send = send
         self.picture = picture
+        # A warm start (the Cameras page's next camera, started early): ranks as a picture, and gives way at once
+        # when its HomeBase is busy, so it never ends or delays a video that someone watches.
+        self.warm = warm
         self.at = time.monotonic()
 
 
@@ -299,10 +302,10 @@ class Live:
 
     # The screens
 
-    def join(self, send: Callable[[dict[str, Any]], None], picture: bool = False) -> Callable[[], None]:
+    def join(self, send: Callable[[dict[str, Any]], None], picture: bool = False, warm: bool = False) -> Callable[[], None]:
         self.next_viewer += 1
         viewer = self.next_viewer
-        self.viewers[viewer] = Viewer(send, picture)
+        self.viewers[viewer] = Viewer(send, picture or warm, warm)
         send(self.message())
         self._ensure_running()
 
@@ -453,9 +456,10 @@ class Live:
                     # Its video ends because another camera took the HomeBase: that is no failure.
                     self.live_at = 0.0
                     self._say("busy")
-                    if not self.watched() and time.monotonic() - busy_since > PICTURE_WAIT_S:
+                    waited = time.monotonic() - busy_since
+                    if not self.watched():
                         for key, viewer in list(self.viewers.items()):
-                            if viewer.picture:
+                            if viewer.warm or (viewer.picture and waited > PICTURE_WAIT_S):
                                 viewer.send({**self.message(), "step": "busy", "gave_up": True})
                                 self.viewers.pop(key, None)
                     await asyncio.sleep(1.0)
@@ -848,6 +852,8 @@ async def async_setup(hass: HomeAssistant) -> None:
         # Started by the screen itself (the Cameras page plays its main camera at once), not by a tap: a battery
         # camera that is not well filled is not woken for it either.
         vol.Optional("auto", default=False): bool,
+        # The Cameras page starts its next camera early (lib/cameraWarm): gives way at once to anyone watching.
+        vol.Optional("warm", default=False): bool,
     }
 )
 @callback
@@ -868,7 +874,7 @@ def ws_eufy_live(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         return
     connection.send_result(msg["id"])
     live = lives(hass).get(msg["entity_id"])
-    if (msg["picture"] or msg["auto"]) and not picture_wake_allowed(hass, msg["entity_id"]):
+    if (msg["picture"] or msg["auto"] or msg["warm"]) and not picture_wake_allowed(hass, msg["entity_id"]):
         # A battery camera that is not well filled never wakes only for a fresh picture: each wake costs battery,
         # and a weak battery stops the camera sending its own pictures and alerts (a doorbell on weak doorbell
         # wiring went from 48 % to 4 % in a day of picture wakes, 29 Nov 2026). It keeps Eufy's own event
@@ -876,7 +882,7 @@ def ws_eufy_live(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         send({**live.message(), "step": "resting", "why": "battery", "gave_up": True})
         connection.subscriptions[msg["id"]] = lambda: None
         return
-    connection.subscriptions[msg["id"]] = live.join(send, msg["picture"])
+    connection.subscriptions[msg["id"]] = live.join(send, msg["picture"], msg["warm"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/eufy/pictures"})

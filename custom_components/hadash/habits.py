@@ -71,6 +71,9 @@ AFTER_MIN_S, AFTER_MAX_S = 3, 180
 AFTER_NEED = (0.6, 6)
 # Running carefully.
 UNDO_S = 30 * 60
+# "Try it first": a new habit first runs quietly. It only notes what it would have done, and the tile says so in one
+# line ("Last night this would have turned off the hall light at 11:40.") until one tap makes it real.
+KEEP_WOULD = 5
 WATCH_FIX_S = 10 * 60
 FIXES_TO_PAUSE = 2
 QUIET_ROOM_S = 5 * 60
@@ -405,6 +408,8 @@ class Habits:
     def _show(self, x: dict[str, Any]) -> dict[str, Any]:
         out = {k: v for k, v in x.items() if not k.startswith("_")}
         out["things"] = [self._thing(t) for t in x["things"]]
+        if "would" in x:
+            out["would"] = [{**w, "names": [self._name(t) for t in w["things"]]} for w in x["would"]]
         if x.get("trigger"):
             out["trigger"] = {**self._thing(x["trigger"]), "what": self._trigger_what(x["trigger"])}
         return out
@@ -651,13 +656,16 @@ class Habits:
 
     # Answers from the wall.
 
-    def accept(self, idea_key: str) -> dict[str, Any]:
+    def accept(self, idea_key: str, trial: bool = False) -> dict[str, Any]:
         idea = next((i for i in self.ideas if i["id"] == idea_key), None)
         if idea is None:
             return {"ok": False}
         if not self._pro() and len(self.habits) >= 1:
             return {"ok": False, "pro": True}
         habit = {**idea, "since": time.time(), "fixes": 0, "paused": False}
+        if trial:
+            habit["trial"] = True
+            habit["would"] = []
         self.habits.append(habit)
         self.ideas = [i for i in self.ideas if i["id"] != idea_key]
         self._save()
@@ -675,6 +683,17 @@ class Habits:
         self.ideas = [i for i in self.ideas if i["id"] != idea_key]
         self._save()
         self._tell()
+
+    def make_real(self, habit_id: str) -> bool:
+        """End "Try it first": from now on the habit really does it."""
+        for h in self.habits:
+            if h["id"] == habit_id and h.get("trial"):
+                h.pop("trial", None)
+                h["real_since"] = time.time()
+                self._save()
+                self._tell()
+                return True
+        return False
 
     def stop(self, habit_id: str) -> None:
         """Stop a habit: it goes back to being an idea the next night, unless "No thanks" is said then."""
@@ -860,6 +879,12 @@ class Habits:
                 return
         if not todo:
             return
+        if h.get("trial"):
+            # Try it first: nothing changes, it only notes what it would have done.
+            h["would"] = [*h.get("would", []), {"at": time.time(), "action": action, "things": todo}][-KEEP_WOULD:]
+            self._save()
+            self._tell()
+            return
         before: dict[str, dict[str, Any]] = {}
         for eid in todo:
             s = self.hass.states.get(eid)
@@ -971,7 +996,7 @@ async def async_setup(hass: HomeAssistant) -> None:
     await habits.async_load()
     hass.data[HABITS] = habits
     habits.start()
-    for command in (ws_subscribe, ws_accept, ws_decline, ws_stop, ws_pause, ws_undo, ws_learn, ws_forget):
+    for command in (ws_subscribe, ws_accept, ws_real, ws_decline, ws_stop, ws_pause, ws_undo, ws_learn, ws_forget):
         websocket_api.async_register_command(hass, command)
 
 
@@ -1002,10 +1027,19 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 ID = vol.All(str, vol.Length(min=1, max=40))
 
 
-@websocket_api.websocket_command({vol.Required("type"): "hadash/habits/accept", vol.Required("habit"): ID})
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hadash/habits/accept", vol.Required("habit"): ID, vol.Optional("trial", default=False): bool}
+)
 @callback
 def ws_accept(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    connection.send_result(msg["id"], hass.data[HABITS].accept(msg["habit"]))
+    connection.send_result(msg["id"], hass.data[HABITS].accept(msg["habit"], msg["trial"]))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/habits/real", vol.Required("habit"): ID})
+@callback
+def ws_real(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Try it first ends: one tap makes the habit real."""
+    connection.send_result(msg["id"], {"ok": hass.data[HABITS].make_real(msg["habit"])})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/habits/decline", vol.Required("habit"): ID, vol.Optional("later", default=False): bool})
