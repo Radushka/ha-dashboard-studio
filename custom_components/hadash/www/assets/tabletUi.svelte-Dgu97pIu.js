@@ -1,1 +1,0 @@
-import{p as t}from"./ownMic-C0VdJq__.js";const a=t({settings:typeof location<"u"&&new URLSearchParams(location.search).get("alone")==="settings"}),o=t({stay:null});export{o as tabletStay,a as tabletUi};
