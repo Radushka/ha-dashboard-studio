@@ -32,6 +32,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import time
 from datetime import timedelta
 from collections.abc import Callable
@@ -81,6 +82,26 @@ LINKS_S = 6 * 3600.0
 GO2RTC = "http://localhost:1984/"
 # The source the eufy_security integration gives each go2rtc stream between videos.
 PLACEHOLDER = "tcp://127.0.0.1:65535"
+# Self-repair. The Eufy add-on can get stuck (19 Dec 2026): it answers "already running" and sends no video,
+# for every camera, until it restarts. A watched camera that fails to start this many times in this time
+# (a failed wake, or a video that ends within SHORT_LIVE_S) makes the owner restart the add-on.
+HEAL_FAILS = 3
+HEAL_WINDOW_S = 180.0
+SHORT_LIVE_S = 20.0
+# At most one restart in this time, and at most this many in a day.
+# Each restart signs in to the Eufy cloud again, and many sign-ins can bring a captcha or a block: keep it rare.
+HEAL_GAP_S = 30 * 60.0
+HEAL_DAY_MAX = 3
+# A camera that still fails this soon after a restart has a problem of its own (weak Wi-Fi, no power):
+# it starts no restart for this long, so one bad camera never keeps restarting the add-on for all of them.
+HEAL_AFTER_S = 10 * 60.0
+HEAL_IGNORE_S = 6 * 3600.0
+# The add-on takes about a minute to come back: failures in this time after a restart do not count.
+HEAL_SETTLE_S = 90.0
+# Where the add-on's log is kept at each restart, to find the add-on's own bug later.
+HEAL_LOGS = "hadash_eufy_heal"
+# A start answered "already running" with no video arriving after this wait: a stale video, stopped and started again.
+STALE_S = 3.0
 
 
 def _device(hass: HomeAssistant, entity_id: str) -> dr.DeviceEntry | None:
@@ -273,6 +294,8 @@ class Live:
         self.next_viewer = 0
         self.early_at = 0.0
         self.woke_at = 0.0
+        self.live_at = 0.0
+        self.fails: list[float] = []
 
     # The screens
 
@@ -352,6 +375,8 @@ class Live:
                 self.why = str(err)[:120]
                 _LOGGER.debug("%s: wake failed: %s", self.entity_id, err)
                 return False
+            if way == "p2p" and not await self._stale_cleared():
+                return False
         until = time.monotonic() + WAKE_S
         while time.monotonic() < until:
             if self.streaming():
@@ -361,6 +386,27 @@ class Live:
             await asyncio.sleep(0.5)
         self.why = self.why or "the camera did not send video"
         return False
+
+    async def _stale_cleared(self) -> bool:
+        """"Already running" can be another screen's start (fine) or a stale video in the add-on that sends
+        nothing (19 Dec 2026). go2rtc tells: no bytes after a moment means stale, so it is stopped and started
+        once more. That clears one camera without restarting the add-on for all of them. False when it failed."""
+        await asyncio.sleep(STALE_S)
+        if await self.owner.video_flows(self.entity_id) is not False:
+            return True
+        _LOGGER.debug("%s: the add-on says the video runs, but none arrives: stop and start again", self.entity_id)
+        try:
+            await asyncio.wait_for(self._call("stop_p2p_livestream"), WAKE_S)
+        except Exception:  # noqa: BLE001 - "not running" is fine here
+            pass
+        await asyncio.sleep(2.0)
+        try:
+            await asyncio.wait_for(self._call("start_p2p_livestream"), WAKE_S)
+        except Exception as err:  # noqa: BLE001
+            self.why = "the Eufy add-on sends no video"
+            _LOGGER.debug("%s: start after the stop failed: %s", self.entity_id, err)
+            return False
+        return True
 
     async def sleep(self, way: str) -> None:
         """Put the camera back to sleep. A start still on its way is waited for first: a stop sent before the
@@ -404,6 +450,8 @@ class Live:
                 if self.owner.blocked(self):
                     # Another camera of the same HomeBase is watched: wait for the link. A picture gives up.
                     busy_since = busy_since or time.monotonic()
+                    # Its video ends because another camera took the HomeBase: that is no failure.
+                    self.live_at = 0.0
                     self._say("busy")
                     if not self.watched() and time.monotonic() - busy_since > PICTURE_WAIT_S:
                         for key, viewer in list(self.viewers.items()):
@@ -419,14 +467,21 @@ class Live:
                     await asyncio.sleep(1.0)
                     continue
                 # Not streaming while someone wants it: first wake, or the video ended by itself.
+                if self.live_at and time.monotonic() - self.live_at < SHORT_LIVE_S and self.watched():
+                    # The video ended a few seconds after it started: what a stuck add-on does.
+                    await self._failed()
+                self.live_at = 0.0
                 self._say("waking" if self.step in ("sleeping", "waking", "busy") else "retrying")
                 if await self._wake(way):
                     tries = 0
                     self.why = ""
+                    self.live_at = time.monotonic()
                     self._say("live")
                     continue
                 if not self.wanted() or self.owner.blocked(self):
                     continue
+                if self.watched():
+                    await self._failed()
                 tries += 1
                 if tries <= len(RETRY_S):
                     self._say("retrying", self.why)
@@ -448,6 +503,16 @@ class Live:
             if not cancelled and self.wanted() and self.hass.is_running:
                 self.task = None
                 self._ensure_running()
+
+    async def _failed(self) -> None:
+        """One failed start while a screen watches. Enough of them in a short time ask the owner to repair."""
+        now = time.monotonic()
+        if self.owner.healed and now - self.owner.healed[-1] < HEAL_SETTLE_S:
+            return
+        self.fails = [t for t in self.fails if now - t < HEAL_WINDOW_S] + [now]
+        if len(self.fails) >= HEAL_FAILS:
+            self.fails = []
+            await self.owner.heal(self)
 
     async def _pause(self, seconds: float) -> None:
         until = time.monotonic() + seconds
@@ -539,6 +604,79 @@ class Lives:
         self.unwatched_since: dict[str, float] = {}
         self.swept_at: dict[str, float] = {}
         self.pictures = Pictures(hass)
+        self.healed: list[float] = []
+        self.ignored_until: dict[str, float] = {}
+
+    def _addon_slug(self) -> str | None:
+        """The Eufy add-on's slug, from the address the eufy_security integration uses (its host name)."""
+        for entry in self.hass.config_entries.async_entries(EUFY):
+            host = str(entry.data.get("host") or "")
+            # The add-on's own host name ("402f1039-eufy-security-ws"), never an IP address or another machine.
+            if "eufy" in host and "." not in host and ":" not in host:
+                return host.replace("-", "_")
+        return None
+
+    async def _keep_log(self, slug: str) -> None:
+        """The add-on's log from the moment it got stuck, kept in /config/hadash_eufy_heal (at most 10 files)."""
+        token = os.environ.get("SUPERVISOR_TOKEN")
+        if not token:
+            return
+        try:
+            async with async_get_clientsession(self.hass).get(
+                f"http://supervisor/addons/{slug}/logs", headers={"Authorization": f"Bearer {token}"},
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as res:
+                text = await res.text()
+        except Exception as err:  # noqa: BLE001 - the restart matters more than the log
+            _LOGGER.debug("Could not read the Eufy add-on log: %s", err)
+            return
+        folder = self.hass.config.path(HEAL_LOGS)
+        name = dt_util.now().strftime("%Y-%m-%d-%H%M%S") + ".log"
+        lines = text.splitlines()[-600:]
+
+        def write() -> None:
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            for old in sorted(os.listdir(folder))[:-10]:
+                os.remove(os.path.join(folder, old))
+
+        try:
+            await self.hass.async_add_executor_job(write)
+        except OSError as err:
+            _LOGGER.debug("Could not keep the Eufy add-on log: %s", err)
+
+    async def heal(self, live: Live) -> bool:
+        """Restart the Eufy add-on, because a watched camera keeps failing to start. Limits keep it rare.
+        True when the restart was asked."""
+        now = time.monotonic()
+        name = live.entity_id
+        if now < self.ignored_until.get(name, 0.0):
+            return False
+        if self.healed and now - self.healed[-1] < HEAL_AFTER_S:
+            # Still failing right after a restart: this camera's own trouble, not the add-on's.
+            self.ignored_until[name] = now + HEAL_IGNORE_S
+            _LOGGER.warning("%s still does not start after the Eufy add-on restarted, so it starts no more restarts for 6 hours", name)
+            return False
+        self.healed = [t for t in self.healed if now - t < 24 * 3600.0]
+        if (self.healed and now - self.healed[-1] < HEAL_GAP_S) or len(self.healed) >= HEAL_DAY_MAX:
+            return False
+        slug = self._addon_slug()
+        if slug is None or not self.hass.services.has_service("hassio", "addon_restart"):
+            return False
+        # Eufy asks for a sign-in (a captcha or a code): a restart would not help, and could make Eufy block us.
+        if any(flow["handler"] == EUFY for flow in self.hass.config_entries.flow.async_progress()):
+            return False
+        self.healed.append(now)
+        await self._keep_log(slug)
+        _LOGGER.warning("The Eufy add-on sends no video (%s failed to start %d times), so Dashboard Studio restarts it", name, HEAL_FAILS)
+        live.why = "restarting the Eufy add-on"
+        try:
+            await self.hass.services.async_call("hassio", "addon_restart", {"addon": slug}, blocking=False)
+        except Exception as err:  # noqa: BLE001 - a restart that cannot be asked changes nothing
+            _LOGGER.warning("Could not restart the Eufy add-on: %s", err)
+            return False
+        return True
 
     def get(self, entity_id: str) -> Live:
         live = self.lives.get(entity_id)
