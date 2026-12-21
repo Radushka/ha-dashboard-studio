@@ -42,6 +42,7 @@ from .phones import async_setup as async_setup_phones
 from .guest_link import async_setup as async_setup_guest_link
 from .tablet_lock import async_setup as async_setup_tablet_lock
 from .rental import async_setup as async_setup_rental
+from .guest_room import async_setup as async_setup_guest_room
 from .brightness import async_register as async_register_brightness
 from .tvpair import async_setup as async_setup_tvpair
 from .watch import async_setup as async_setup_watch
@@ -178,6 +179,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_tablet_lock(hass)
     # Rental mode: a holiday rental's stays, the host's phone, the house between guests (Pro beyond the dates).
     await async_setup_rental(hass)
+    # Guest room (free): the guest's message from the guest room's tablet to the host's phones, and the answer back.
+    await async_setup_guest_room(hass)
     # Brightness by voice on all screens (free): "brightness 40 on all screens".
     async_register_brightness(hass)
     # Studio TV pairs with a QR code instead of a typed token.

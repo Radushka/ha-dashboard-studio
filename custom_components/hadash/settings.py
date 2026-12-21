@@ -34,7 +34,7 @@ WAKE_WORDS = {
 LANGUAGES = {"auto": "Automatic", "en": "English", "fr": "Français", "de": "Deutsch", "es": "Español", "nl": "Nederlands"}
 
 
-TABLET_SECTIONS = {"Screen: {name}", "Screensaver", "Brightness", "Rest and wake", "Back to the main screen", "Follow me", "Talk to the wall"}
+TABLET_SECTIONS = {"Screen: {name}", "Guest room", "Screensaver", "Brightness", "Rest and wake", "Back to the main screen", "Follow me", "Talk to the wall"}
 HOUSE_SECTIONS = {"Guest mode", "Guard mode", "Rental mode", "Family mode", "Tablet lock", "Changes on the wall", "Moments", "Home moments",
                   "Room to room", "Room presence", "Family homes", "Language", "Home model", "Light sliders"}
 
@@ -112,6 +112,16 @@ SETTINGS: list[Setting] = [
     _s("Copy from this screen to another screen", "Screen: {name}", "copy duplicate sizes everything"),
     _s("Calendars shown only as Busy here", "Screen: {name}", "calendar private privacy busy hide hidden event titles details shared kitchen guests work",
        note="privateCalendars on this screen's layout: calendar entity ids that this screen shows only as Busy, at their times and colors. Use dashboard_save_screen."),
+    _s("Guest room", "Guest room", "guest room bedroom visitor stay friend family visiting one tablet ipad welcome lock only this room",
+       path=("guestRoom", "on"), kind="switch", default=False,
+       note="One screen becomes a guest's (a guest bedroom's tablet) until it is turned off: the guest uses only the cards on that screen, "
+            "the private and whole-house cards are hidden there, the menu keeps the weather, it does not listen for the wake word. The intercom stays; a call into that room opens only with a tap. "
+            "Other screens do not change (unlike Guest mode). Turning it on in the Studio also adds a Wi-Fi tile (card type wifi)."),
+    _s("Who the guest can reach", "Guest room", "message host call reach phone contact help ask on my way",
+       note="guestRoom.host on that screen's layout: the name on the Message the host tile (card type reach). The message goes to the "
+            "administrators' phones; one tap answers On my way, In 10 minutes or I will call you, and the answer shows on the tablet."),
+    _s("Guest's name", "Guest room", "guest name welcome hello greeting visitor",
+       note="guestRoom.name on that screen's layout: the date line says \"Welcome, <name>\". Use dashboard_save_screen."),
     _s("Top of the screen", "Top of the screen", "header top bar clock date temperature weather"),
     _s("Show the top", "Top of the screen", "header hide", path=("header", "hidden"), kind="switch", default=True, invert=True),
     _s("Placement", "Top of the screen", "header align left center right", path=("header", "align"), kind="choice", default="split",

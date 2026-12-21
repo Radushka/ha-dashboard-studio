@@ -65,7 +65,7 @@ SINGLE: dict[str, tuple[str, ...]] = {
 }
 OPTIONAL_ENTITY = {"energy": ("sensor",)}
 HOUSE = ("scenes", "doors", "shades", "family", "air", "calendar", "timer", "logbook", "smart", "home", "note",
-         "photo", "webpage", "network", "custom", "lights", "energyuse", "upkeep", "intercom", "drive", "hacard")
+         "photo", "webpage", "network", "custom", "lights", "energyuse", "upkeep", "intercom", "drive", "hacard", "wifi", "reach")
 TYPES = {"room", *SINGLE, *OPTIONAL_ENTITY, *HOUSE}
 MENU_TYPES = {"page", "climate", "media", "weather", "status", "shades", "family", "scenes", "voice", "video", "news", "checkup", "cameras", "tv", "rooms"}
 LOOKS = {
