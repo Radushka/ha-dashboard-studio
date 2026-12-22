@@ -120,6 +120,11 @@ SETTINGS: list[Setting] = [
     _s("Who the guest can reach", "Guest room", "message host call reach phone contact help ask on my way",
        note="guestRoom.host on that screen's layout: the name on the Message the host tile (card type reach). The message goes to the "
             "administrators' phones; one tap answers On my way, In 10 minutes or I will call you, and the answer shows on the tablet."),
+    _s("Ready messages", "Guest room", "message quick ready words towels come by call own text host",
+       note="guestRoom.ready on that screen's layout: up to 4 one-tap messages in the owner's words; empty = the four built-in ones."),
+    _s("Last day of the stay", "Guest room", "stay end checkout leave left date departure turn off guest room ask phone",
+       note="guestRoom.lastDay (YYYY-MM-DD) and guestRoom.checkout (HH:MM, default 11:00). That day at checkout the administrators' phones ask "
+            "\"Has <guest> left?\" with \"Yes, turn Guest room off\" or \"Staying another day\". Without an answer nothing changes."),
     _s("Guest's name", "Guest room", "guest name welcome hello greeting visitor",
        note="guestRoom.name on that screen's layout: the date line says \"Welcome, <name>\". Use dashboard_save_screen."),
     _s("Top of the screen", "Top of the screen", "header top bar clock date temperature weather"),

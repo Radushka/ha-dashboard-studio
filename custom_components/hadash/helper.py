@@ -278,10 +278,11 @@ WALL_PROPOSAL_HOURS = 24
 class Actor:
     """Who asks: an administrator (in the studio, an app, or recognised at a wall tablet), or someone at a tablet."""
 
-    def __init__(self, name: str | None, admin: bool, wall: str | None) -> None:
+    def __init__(self, name: str | None, admin: bool, wall: str | None, device: str | None = None) -> None:
         self.name = name
         self.admin = admin
         self.wall = wall  # the tablet's name when the person talks to a wall tablet
+        self.device = device  # that tablet's device, so it can show the ask for a yes at once
 
 
 def wall_name(hass: HomeAssistant, device_id: str | None) -> str | None:
@@ -307,7 +308,7 @@ async def actor_of(hass: HomeAssistant, llm_context: llm.LLMContext) -> Actor | 
     device_id = getattr(llm_context, "device_id", None)
     wall = wall_name(hass, device_id)
     if user is not None and user.is_admin:
-        return Actor(user.name, True, wall)
+        return Actor(user.name, True, wall, device_id)
     if wall is None:
         return None
     store: HelperStore | None = hass.data.get(HELPER)
@@ -317,8 +318,8 @@ async def actor_of(hass: HomeAssistant, llm_context: llm.LLMContext) -> Actor | 
     state = hass.states.get(person) if person else None
     if state is not None:
         linked = await hass.auth.async_get_user(state.attributes.get("user_id")) if state.attributes.get("user_id") else None
-        return Actor(state.name, bool(linked and linked.is_admin), wall)
-    return Actor(None, False, wall)
+        return Actor(state.name, bool(linked and linked.is_admin), wall, device_id)
+    return Actor(None, False, wall, device_id)
 
 
 PARTS = {"triggers": "when it starts", "trigger": "when it starts", "conditions": "the conditions",
@@ -690,7 +691,12 @@ class HelperStore:
         old: dict[str, Any] | None, touches: list[str], differs: list[str], needs_approval: bool,
         morning: str | None = None,
     ) -> dict[str, Any]:
-        self._live_proposals()
+        live = self._live_proposals()
+        if needs_approval and not morning:
+            # A correction or a repeat at the wall replaces the item that still waits, so one ask leaves one item.
+            for p in live:
+                if self._same_ask(p, actor, kind, op, target_id, touches):
+                    self._drop_waiting(p["id"])
         pid = uuid.uuid4().hex[:8]
         self.proposals[pid] = {
             "id": pid,
@@ -723,8 +729,34 @@ class HelperStore:
             from .helper_phone import async_ask_phones
 
             self.hass.async_create_task(async_ask_phones(self.hass, self.proposals[pid]))
+            # The tablet that heard the ask shows it at once: a grown-up types the PIN there, or asks a phone.
+            from .satellite import tablet_of
+
+            tablet = tablet_of(self.hass, actor.device)
+            if tablet is not None and tablet.send is not None:
+                tablet.send({"action": "approve", "proposal": pid, "summary": summary})
         self._save()
         return self.proposals[pid]
+
+    @staticmethod
+    def _same_ask(p: dict[str, Any], actor: Actor, kind: str, op: str, target_id: str | None, touches: list[str]) -> bool:
+        if not p.get("needs_approval") or p.get("morning") or p.get("wall") != actor.wall or p.get("by") != actor.name:
+            return False
+        if p.get("kind") != kind or p.get("op") != op or p.get("target_id") != target_id:
+            return False
+        # A new automation has no target yet: it is the same ask when it works the same things.
+        return target_id is not None or not touches or bool(set(p.get("touches") or []) & set(touches))
+
+    def _drop_waiting(self, proposal_id: str) -> None:
+        """Take away a waiting item that a newer version of the same ask replaces: its notice and phone asks too."""
+        if self.proposals.pop(proposal_id, None) is None:
+            return
+        from homeassistant.components import persistent_notification
+
+        from .helper_phone import _clear_phones
+
+        persistent_notification.async_dismiss(self.hass, f"studio_helper_{proposal_id}")
+        self.hass.async_create_task(_clear_phones(self.hass, proposal_id))
 
     def dismiss(self, proposal_id: str) -> None:
         if (p := self.proposals.pop(proposal_id, None)) is not None:
@@ -1312,8 +1344,9 @@ def _proposed(store: HelperStore, p: dict[str, Any]) -> dict[str, Any]:
                                  "Studio then says when it would have run, and one tap makes it real. To make it real at "
                                  "once, propose again with try_first false.")
     if p["needs_approval"]:
-        out["status"] = ("sent to the administrators' phones and to Dashboard Studio for a yes; nothing changes until "
-                         "an administrator approves it")
+        out["status"] = ("sent to the administrators' phones for a yes; this tablet also shows it, where an "
+                         "administrator can type the tablet PIN. Nothing changes until an administrator approves it. Say "
+                         "that in one short sentence.")
     else:
         out["status"] = "waiting for the person's yes"
     left = store.free_left()

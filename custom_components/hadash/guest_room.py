@@ -5,11 +5,17 @@ message to the phones of the administrators (the Home Assistant app). The phone 
 In 10 minutes, I will call you. The first answer pressed goes back to the tablet, which shows it under the message.
 
 Nothing else is reachable from here: the message is plain words, never a command for the house.
+
+The last day of a stay (optional, guestRoom.lastDay of the screen): that day at checkout time the phones ask
+"Has Sophie left?". "Yes, turn Guest room off" turns it off on that screen (a new publish); "Staying another day"
+moves the last day to tomorrow. Without an answer nothing changes, and the phones ask again the next day.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import copy
+from datetime import date, datetime, timedelta
 import logging
 import secrets
 import time
@@ -18,8 +24,13 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
+from .const import DOMAIN
 from .helper_phone import admin_phones
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,6 +40,9 @@ ANSWER = "HADASH_GUESTROOM_"
 ANSWERS = {"way": "On my way", "ten": "In 10 minutes", "call": "I will call you"}
 MAX_WORDS = 300
 KEEP_SECONDS = 6 * 3600
+LEFT = "HADASH_GUESTROOM_LEFT_"
+STAYING = "HADASH_GUESTROOM_STAY_"
+CHECKOUT = "11:00"
 # A tablet cannot send more than this many messages in a short while (a child, or a stuck button).
 BURST = 5
 BURST_SECONDS = 600
@@ -41,6 +55,12 @@ class GuestRoom:
         self.hass = hass
         self.sent: dict[str, dict[str, Any]] = {}
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
+        # The stay-end questions already asked: "<screen>|<date>" -> time. Kept, so a restart does not ask twice.
+        self._store: Store[dict[str, Any]] = Store(hass, 1, "hadash.guest_room")
+        self.asked: dict[str, float] = {}
+
+    async def async_load(self) -> None:
+        self.asked = dict(((await self._store.async_load()) or {}).get("asked", {}))
 
     def _forget(self) -> None:
         old = time.time() - KEEP_SECONDS
@@ -95,6 +115,9 @@ class GuestRoom:
 
     async def pressed(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
+        if action.startswith((LEFT, STAYING)):
+            await self._stay_answer(action, event)
+            return
         if not action.startswith(ANSWER):
             return
         kind, _, key = action[len(ANSWER):].partition("_")
@@ -116,6 +139,101 @@ class GuestRoom:
                 )
             except Exception:  # noqa: BLE001
                 pass
+
+
+    # ---- The last day of the stay ----
+
+    def _layout(self) -> dict[str, Any] | None:
+        store = self.hass.data.get(DOMAIN)
+        layout = getattr(store, "layout", None)
+        return layout if isinstance(layout, dict) else None
+
+    def due(self, now: datetime) -> list[dict[str, Any]]:
+        """Guest rooms whose last day has come and whose checkout time has passed, not yet asked today."""
+        out = []
+        for screen in (self._layout() or {}).get("screens") or []:
+            room = ((screen or {}).get("layout") or {}).get("guestRoom") or {}
+            last = _day(room.get("lastDay"))
+            if not room.get("on") or last is None or now.date() < last:
+                continue
+            hh, _, mm = str(room.get("checkout") or CHECKOUT).partition(":")
+            try:
+                at = now.replace(hour=int(hh), minute=int(mm or 0), second=0, microsecond=0)
+            except ValueError:
+                at = now.replace(hour=11, minute=0, second=0, microsecond=0)
+            if now < at or f"{screen.get('id')}|{now.date().isoformat()}" in self.asked:
+                continue
+            out.append({"id": str(screen.get("id") or ""), "name": str(screen.get("name") or ""), "guest": str(room.get("name") or "").strip()})
+        return out
+
+    async def tick(self, now: datetime | None = None) -> None:
+        now = now or dt_util.now()
+        old = time.time() - 30 * 86400
+        for key in [k for k, v in self.asked.items() if v < old]:
+            del self.asked[key]
+        for s in self.due(now):
+            self.asked[f"{s['id']}|{now.date().isoformat()}"] = time.time()
+            self._store.async_delay_save(lambda: {"asked": self.asked}, 1)
+            who = s["guest"] or "your guest"
+            for _user, service in await admin_phones(self.hass):
+                try:
+                    await self.hass.services.async_call(
+                        "notify",
+                        service,
+                        {
+                            "title": f"Has {who} left?",
+                            "message": f"Guest room is still on for {s['name'] or 'the guest room'}.",
+                            "data": {
+                                "tag": f"hadash_guestroom_end_{s['id']}",
+                                "actions": [
+                                    {"action": f"{LEFT}{s['id']}", "title": "Yes, turn Guest room off"},
+                                    {"action": f"{STAYING}{s['id']}", "title": "Staying another day"},
+                                ],
+                            },
+                        },
+                        blocking=False,
+                    )
+                except Exception:  # noqa: BLE001 - one phone that fails must not stop the others
+                    _LOGGER.warning("Guest room: could not reach %s", service)
+
+    async def _stay_answer(self, action: str, event: Event) -> None:
+        left = action.startswith(LEFT)
+        screen_id = action[len(LEFT if left else STAYING):]
+        user = await self.hass.auth.async_get_user(event.context.user_id) if event.context.user_id else None
+        if user is None or not user.is_admin:
+            _LOGGER.warning("Guest room: a phone that is not an administrator's answered; ignored")
+            return
+        store = self.hass.data.get(DOMAIN)
+        layout = self._layout()
+        if layout is None or not hasattr(store, "async_publish"):
+            return
+        new = copy.deepcopy(layout)
+        screen = next((x for x in new.get("screens") or [] if str(x.get("id")) == screen_id), None)
+        room = ((screen or {}).get("layout") or {}).get("guestRoom")
+        if not room or not room.get("on"):
+            return
+        if left:
+            # Off on that screen; the name and the Wi-Fi stay ready for the next guest. The last day is done.
+            room.pop("on", None)
+            room.pop("lastDay", None)
+        else:
+            last = _day(room.get("lastDay")) or dt_util.now().date()
+            room["lastDay"] = (max(last, dt_util.now().date()) + timedelta(days=1)).isoformat()
+        await store.async_publish(new, user.name)
+        for _user, service in await admin_phones(self.hass):
+            try:
+                await self.hass.services.async_call(
+                    "notify", service, {"message": "clear_notification", "data": {"tag": f"hadash_guestroom_end_{screen_id}"}}, blocking=False
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _day(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10]) if value else None
+    except ValueError:
+        return None
 
 
 def public(m: dict[str, Any]) -> dict[str, Any]:
@@ -166,6 +284,21 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 
 async def async_setup(hass: HomeAssistant) -> None:
     r = hass.data[GUEST_ROOM] = GuestRoom(hass)
-    hass.bus.async_listen("mobile_app_notification_action", r.pressed)
+    await r.async_load()
+
+    async def minute(_now: datetime) -> None:
+        await r.tick()
+
+    unsubs = [
+        hass.bus.async_listen("mobile_app_notification_action", r.pressed),
+        async_track_time_interval(hass, minute, timedelta(seconds=60), cancel_on_shutdown=True),
+    ]
+
+    @callback
+    def on_stop(_event: Event) -> None:
+        while unsubs:
+            unsubs.pop()()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop)
     for cmd in (ws_message, ws_subscribe):
         websocket_api.async_register_command(hass, cmd)

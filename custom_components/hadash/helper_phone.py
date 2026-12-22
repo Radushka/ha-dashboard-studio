@@ -75,6 +75,10 @@ async def async_ask_phones(hass: HomeAssistant, proposal: dict[str, Any]) -> int
                     "message": f"{asked}: {proposal['summary']}",
                     "data": {
                         "tag": f"studio_helper_{proposal['id']}",
+                        # A plain tap opens the change with Approve and No (iPhone: url, Android: clickAction). The
+                        # buttons on the message itself show only on a long press on iPhone.
+                        "url": f"/hadash/index.html?approve={proposal['id']}",
+                        "clickAction": f"/hadash/index.html?approve={proposal['id']}",
                         "actions": [
                             {"action": f"{YES}{proposal['id']}", "title": "Approve"},
                             {"action": f"{NO}{proposal['id']}", "title": "No"},
@@ -151,7 +155,9 @@ def wall_view(store: HelperStore) -> dict[str, Any]:
         {"id": c["id"], "summary": c["summary"], "would_text": c.get("would_text"), "last": c["would"][-1]}
         for c in data["changes"] if c.get("trial") and not c.get("undone") and c.get("would")
     ]
-    return {"pending": pending, "today": changes[:TODAY_MAX], "trying": trying[:TODAY_MAX]}
+    lock = store.hass.data.get("hadash_tablet_lock")
+    return {"pending": pending, "today": changes[:TODAY_MAX], "trying": trying[:TODAY_MAX],
+            "pin": bool(lock is not None and lock.has_pin)}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/helper/wall/subscribe"})
@@ -200,7 +206,38 @@ async def ws_wall_real(hass: HomeAssistant, connection: websocket_api.ActiveConn
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hadash/helper/wall/approve", vol.Required("proposal"): str, vol.Required("pin"): str}
+)
+@websocket_api.async_response
+async def ws_wall_approve(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """An administrator at the wall types the tablet PIN: the change is approved there, with no trip to the studio.
+    Home Assistant checks the PIN (the same wrong-try wait as the tablet lock). Without a PIN, only a phone says yes."""
+    from .tablet_lock import KEY as LOCK
+
+    store: HelperStore = hass.data[HELPER]
+    proposal = next((p for p in store._live_proposals() if p["id"] == msg["proposal"] and p["needs_approval"]), None)
+    if proposal is None:
+        connection.send_error(msg["id"], "not_found", "That is no longer waiting")
+        return
+    lock = hass.data.get(LOCK)
+    if lock is None or not lock.has_pin:
+        connection.send_error(msg["id"], "no_pin", "This home has no tablet PIN")
+        return
+    checked = lock.check(msg["pin"], f"helper {proposal.get('wall') or ''}", always=True)
+    if not checked.get("ok"):
+        connection.send_result(msg["id"], checked)
+        return
+    try:
+        await store.async_apply(proposal["id"], Actor(f"PIN at {proposal.get('wall') or 'a tablet'}", True, None), approved=True)
+    except HelperProblem as err:
+        connection.send_error(msg["id"], "cannot_apply", str(err))
+        return
+    connection.send_result(msg["id"], {"ok": True})
+
+
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_wall_subscribe)
     websocket_api.async_register_command(hass, ws_wall_ask)
     websocket_api.async_register_command(hass, ws_wall_real)
+    websocket_api.async_register_command(hass, ws_wall_approve)
