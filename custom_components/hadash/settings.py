@@ -116,7 +116,8 @@ SETTINGS: list[Setting] = [
        path=("guestRoom", "on"), kind="switch", default=False,
        note="One screen becomes a guest's (a guest bedroom's tablet) until it is turned off: the guest uses only the cards on that screen, "
             "the private and whole-house cards are hidden there, the menu keeps the weather, it does not listen for the wake word. The intercom stays; a call into that room opens only with a tap. "
-            "Other screens do not change (unlike Guest mode). Turning it on in the Studio also adds a Wi-Fi tile (card type wifi)."),
+            "Other screens do not change (unlike Guest mode). Turning it on in the Studio also adds a Wi-Fi tile (card type wifi). "
+            "Once set up, the screen is also a Home Assistant device \"<screen> Guest room\" with a switch (on/off), a text (guest name) and a date (last day), for cards and automations."),
     _s("Who the guest can reach", "Guest room", "message host call reach phone contact help ask on my way",
        note="guestRoom.host on that screen's layout: the name on the Message the host tile (card type reach). The message goes to the "
             "administrators' phones; one tap answers On my way, In 10 minutes or I will call you, and the answer shows on the tablet."),

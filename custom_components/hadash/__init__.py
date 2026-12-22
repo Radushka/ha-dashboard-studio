@@ -90,17 +90,20 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # Wall tablets as Assist satellites (Pro): one device per tablet, with its satellite and its two voice settings.
 # Guest mode (free): one switch for the whole house (switch.py).
 # Remember this: each memory is a scene in its room (scene.py).
+# Guest room: each Guest room screen is a device with a switch, the guest's name and the last day (guest_room_entities.py).
 PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
     Platform.ASSIST_SATELLITE,
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.DATE,
     Platform.MEDIA_PLAYER,
     Platform.NUMBER,
     Platform.SCENE,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.TEXT,
 ]
 
 

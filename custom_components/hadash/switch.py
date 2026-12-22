@@ -21,6 +21,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 from .guest_link import LINKS
+from .guest_room_entities import GuestRoomEntity, add_guest_rooms
 from .tablet_lock import KEY as LOCK_KEY, TabletLock
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,6 +46,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     if LOCK_KEY in hass.data:
         entities.append(TabletLockSwitch(hass, hass.data[LOCK_KEY]))
     async_add_entities(entities)
+    add_guest_rooms(hass, entry, async_add_entities, GuestRoomSwitch)
+
+
+class GuestRoomSwitch(GuestRoomEntity, SwitchEntity):
+    """Guest room on one screen (guest_room_entities.py). Off also ends the last day; the name stays."""
+
+    key = "on"
+    _attr_name = None
+    _attr_icon = "mdi:bed-king-outline"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.room.get("on"))
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        def on(room: dict[str, Any]) -> bool:
+            if room.get("on"):
+                return False
+            room["on"] = True
+            return True
+
+        await self._change(on)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        def off(room: dict[str, Any]) -> bool:
+            if not room.get("on"):
+                return False
+            room.pop("on", None)
+            room.pop("lastDay", None)
+            return True
+
+        await self._change(off)
 
 
 class TabletLockSwitch(SwitchEntity, RestoreEntity):

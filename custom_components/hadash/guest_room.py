@@ -196,6 +196,37 @@ class GuestRoom:
                 except Exception:  # noqa: BLE001 - one phone that fails must not stop the others
                     _LOGGER.warning("Guest room: could not reach %s", service)
 
+    def room_of(self, screen_id: str) -> dict[str, Any] | None:
+        """The guestRoom settings of one screen in the published layout, or None."""
+        for screen in (self._layout() or {}).get("screens") or []:
+            if str((screen or {}).get("id")) == screen_id:
+                room = ((screen or {}).get("layout") or {}).get("guestRoom")
+                return room if isinstance(room, dict) else None
+        return None
+
+    def rooms(self) -> list[dict[str, str]]:
+        """Screens set up for Guest room once (the studio keeps guestRoom after it is turned off)."""
+        out = []
+        for screen in (self._layout() or {}).get("screens") or []:
+            room = ((screen or {}).get("layout") or {}).get("guestRoom")
+            if isinstance(room, dict) and screen.get("id"):
+                out.append({"id": str(screen["id"]), "name": str(screen.get("name") or screen["id"])})
+        return out
+
+    async def change(self, screen_id: str, fn: Callable[[dict[str, Any]], bool], user: str | None) -> bool:
+        """Change one screen's guestRoom and publish it. fn returns False when there is nothing to change."""
+        store = self.hass.data.get(DOMAIN)
+        layout = self._layout()
+        if layout is None or not hasattr(store, "async_publish"):
+            return False
+        new = copy.deepcopy(layout)
+        screen = next((x for x in new.get("screens") or [] if str(x.get("id")) == screen_id), None)
+        room = ((screen or {}).get("layout") or {}).get("guestRoom")
+        if not isinstance(room, dict) or not fn(room):
+            return False
+        await store.async_publish(new, user)
+        return True
+
     async def _stay_answer(self, action: str, event: Event) -> None:
         left = action.startswith(LEFT)
         screen_id = action[len(LEFT if left else STAYING):]
@@ -203,23 +234,21 @@ class GuestRoom:
         if user is None or not user.is_admin:
             _LOGGER.warning("Guest room: a phone that is not an administrator's answered; ignored")
             return
-        store = self.hass.data.get(DOMAIN)
-        layout = self._layout()
-        if layout is None or not hasattr(store, "async_publish"):
+
+        def end(room: dict[str, Any]) -> bool:
+            if not room.get("on"):
+                return False
+            if left:
+                # Off on that screen; the name and the Wi-Fi stay ready for the next guest. The last day is done.
+                room.pop("on", None)
+                room.pop("lastDay", None)
+            else:
+                last = _day(room.get("lastDay")) or dt_util.now().date()
+                room["lastDay"] = (max(last, dt_util.now().date()) + timedelta(days=1)).isoformat()
+            return True
+
+        if not await self.change(screen_id, end, user.name):
             return
-        new = copy.deepcopy(layout)
-        screen = next((x for x in new.get("screens") or [] if str(x.get("id")) == screen_id), None)
-        room = ((screen or {}).get("layout") or {}).get("guestRoom")
-        if not room or not room.get("on"):
-            return
-        if left:
-            # Off on that screen; the name and the Wi-Fi stay ready for the next guest. The last day is done.
-            room.pop("on", None)
-            room.pop("lastDay", None)
-        else:
-            last = _day(room.get("lastDay")) or dt_util.now().date()
-            room["lastDay"] = (max(last, dt_util.now().date()) + timedelta(days=1)).isoformat()
-        await store.async_publish(new, user.name)
         for _user, service in await admin_phones(self.hass):
             try:
                 await self.hass.services.async_call(
