@@ -370,6 +370,7 @@ class Notices:
         now = dt_util.now()
         found = self.find(now)
         if found != self.pending:
+            self._seen_done(found)
             self.pending = found
             self._tell()
         self._glow(now)
@@ -565,6 +566,20 @@ class Notices:
         if note.get("until_state") is not None:
             return cur.state == note["until_state"]
         return note.get("from_state") is not None and cur.state != note["from_state"]
+
+    def _seen_done(self, found: list[dict[str, Any]]) -> None:
+        """A machine that just finished: Sounds you can see (sounds_seen.py) shows it on every screen, when it is on."""
+        from .sounds_seen import SEEN
+
+        seen = self.hass.data.get(SEEN)
+        if seen is None or not seen.settings.get("on"):
+            return
+        before = {n["key"] for n in self.pending}
+        for n in found:
+            # Only one that finished in the last minutes: after a restart an old one comes back, and that is no news.
+            if n["kind"] == "done" and n["key"] not in before and int(n.get("minutes") or 0) < 10:
+                name = n["things"][0]["name"] if n.get("things") else ""
+                self.hass.async_create_task(seen.sound("done", n["key"], name=name))
 
     # Notes of your own (hadash.add_notification).
 

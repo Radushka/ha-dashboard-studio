@@ -38,6 +38,7 @@ from .studio_tv import async_setup as async_setup_studio_tv
 from .habits import async_setup as async_setup_habits
 from .helper import async_setup_helper
 from .safety import async_setup as async_setup_safety
+from .sounds_seen import async_setup as async_setup_sounds_seen
 from .phones import async_setup as async_setup_phones
 from .guest_link import async_setup as async_setup_guest_link
 from .tablet_lock import async_setup as async_setup_tablet_lock
@@ -201,6 +202,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_gestures(hass)
     await async_setup_nudges(hass)
     await async_setup_safety(hass)
+    # Sounds you can see: the doorbell, timers and more become light and large words on every screen.
+    await async_setup_sounds_seen(hass)
     # Notices (Pro): the home talks first, one calm line on the screen nearest the person.
     await async_setup_notices(hass)
     # Care (family homes): a calm view of a family member's home, with gentle alerts, and a heart both ways.

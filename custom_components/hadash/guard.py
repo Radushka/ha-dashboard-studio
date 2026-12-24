@@ -5,7 +5,8 @@ I should be able to use the tablet's cameras to check if everything is fine." Th
 files (guard-mode/index.html).
 
 How it works:
-1. Arm. Guard mode turns on by itself when everyone has been away for AUTO_AWAY_S (and guest mode is off), or when
+1. Arm. Guard mode turns on by itself when everyone has been away for AUTO_AWAY_S (and guest mode is off) and no
+   phone answered "I am home" within ASK_S, or when
    someone asks (the Guard tile, the alarm panel, "Okay Nabu, guard the house"). Asked while someone is home, it
    waits and starts the moment the last person leaves. It never runs while anyone is home.
 2. Watch. Each tablet that the studio ticked sends what its camera noticed while armed: how many faces, and plain
@@ -67,6 +68,9 @@ STORAGE_KEY = "hadash.guard"
 STILL_URL = "/api/hadash/guard/still/{still_id}"
 
 AUTO_AWAY_S = 10 * 60
+# Before it turns on by itself, Guard asks every family phone "Is anyone still home?" and waits this long.
+# A phone that stays "away" at home (off the Wi-Fi, an old location) would else make the family a stranger (Radu, 23 Dec).
+ASK_S = 5 * 60
 INCIDENT_S = 10 * 60
 LOOK_S = 120
 HOME_PAUSE_S = 15 * 60
@@ -93,6 +97,8 @@ TICK_S = 15
 
 FAMILY = "HADASH_GUARD_FAMILY_"
 OFF = "HADASH_GUARD_OFF_"
+HOME = "HADASH_GUARD_HOME_"
+ARM = "HADASH_GUARD_ARM_"
 OPENS = ("door", "window", "garage_door", "opening")
 SIGNS = ("motion", "occupancy", "presence")
 PERSON = re.compile(r"\b(person|people|human|someone)\b", re.I)
@@ -171,7 +177,7 @@ class Guard:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self.store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-        self.data: dict[str, Any] = {"armed": False, "waiting": False, "since": 0, "by": "", "hold": False, "log": [], "stills": {}}
+        self.data: dict[str, Any] = {"armed": False, "waiting": False, "since": 0, "by": "", "hold": False, "asking": 0, "log": [], "stills": {}}
         self.story: Story | None = None
         self.look: Look | None = None
         self.tablets: dict[int, Tablet] = {}
@@ -368,6 +374,8 @@ class Guard:
 
     def _arm_now(self, by: str, who: str = "") -> None:
         now = time.time()
+        if self.data.get("asking"):
+            self._end_ask()
         self.data.update(armed=True, waiting=False, since=now, by=by, hold=False)
         self.seen = {}
         self.story = None
@@ -492,6 +500,8 @@ class Guard:
         now = time.time()
         if home:
             self.away_since = None
+            if self.data.get("asking"):
+                self._end_ask()
             if self.data.get("hold"):
                 self.data["hold"] = False
                 self.save()
@@ -614,6 +624,60 @@ class Guard:
             except Exception:  # noqa: BLE001
                 _LOGGER.warning("Guard mode: could not reach %s", service, exc_info=True)
 
+    def _ask_home(self) -> None:
+        """Everyone looks away: ask the family's phones first, and turn on only if nobody is home."""
+        asking = time.time()
+        self.data["asking"] = asking
+        self.log("Everyone looks away. Guard mode asked the phones if anyone is still home.", "ask")
+        self.save()
+        self.changed()
+        self.hass.async_create_task(self._send_ask(int(asking)))
+
+    def _end_ask(self) -> None:
+        self.data["asking"] = 0
+        self.save()
+        self.hass.async_create_task(self._clear_ask())
+
+    async def _family_phones(self) -> list[str]:
+        """Every person's phones (anyone at home can answer), else the administrators' phones."""
+        from .phones import phones_of  # noqa: PLC0415
+
+        services: list[str] = []
+        for p in self._people():
+            for phone in phones_of(self.hass, p.entity_id):
+                if phone.get("service") and phone["service"] not in services:
+                    services.append(phone["service"])
+        if not services:
+            services = [service for _user, service in await self._phones()]
+        return services
+
+    async def _send_ask(self, asking: int) -> None:
+        data = {
+            "tag": "hadash_guard_ask",
+            "group": "hadash_guard",
+            "actions": [{"action": f"{HOME}{asking}", "title": "I am home"}, {"action": f"{ARM}{asking}", "title": "Guard the house"}],
+            "push": {"interruption-level": "time-sensitive"},
+            "priority": "high",
+            "ttl": 0,
+        }
+        message = f"Your phones say everyone has left. Guard mode starts in {ASK_S // 60} minutes unless someone is home."
+        for service in await self._family_phones():
+            try:
+                await self.hass.services.async_call(
+                    "notify", service, {"title": "Is anyone still home?", "message": message, "data": data}, blocking=False
+                )
+            except Exception:  # noqa: BLE001
+                _LOGGER.warning("Guard mode: could not reach %s", service, exc_info=True)
+
+    async def _clear_ask(self) -> None:
+        for service in await self._family_phones():
+            try:
+                await self.hass.services.async_call(
+                    "notify", service, {"message": "clear_notification", "data": {"tag": "hadash_guard_ask"}}, blocking=False
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
     async def _tell_armed(self) -> None:
         await self._tell(
             "Guard mode is on",
@@ -642,15 +706,31 @@ class Guard:
     @callback
     def pressed(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
-        if not action.startswith((FAMILY, OFF)):
+        if not action.startswith((FAMILY, OFF, HOME, ARM)):
             return
         self.hass.async_create_task(self._pressed(action, event.context.user_id))
 
     async def _pressed(self, action: str, user_id: str | None) -> None:
         user = await self.hass.auth.async_get_user(user_id) if user_id else None
-        if user is None or not user.is_admin:
+        if user is None:
             return
         first = (user.name or "").split(" ")[0]
+        if action.startswith((HOME, ARM)):
+            # Anyone in the family may answer "Is anyone still home?": either answer only follows what they know.
+            asking = int(float(self.data.get("asking") or 0))
+            if not asking or action.split("_")[-1] != str(asking):
+                return
+            self._end_ask()
+            if action.startswith(HOME):
+                self.data["hold"] = True
+                self.log(f"{first or 'Someone'} said they are home. Guard mode stays off until the next time someone comes home.", "ask")
+                self.save()
+                self.changed()
+            elif self.can_arm() is None and not self.guest_mode():
+                self._arm_now("away")
+            return
+        if not user.is_admin:
+            return
         if action.startswith(FAMILY):
             if self.story and self.story.id == action[len(FAMILY) :]:
                 self.story.family = True
@@ -850,10 +930,17 @@ class Guard:
         if not self.armed and cfg["on"] and cfg["auto"] and not self.data.get("hold") and not self.guest_mode():
             if not self._house_empty():
                 self.away_since = None
+                if self.data.get("asking"):
+                    self._end_ask()
             else:
                 self.away_since = self.away_since or now
                 if now - self.away_since >= AUTO_AWAY_S and self.can_arm() is None:
-                    self._arm_now("away")
+                    asking = float(self.data.get("asking") or 0)
+                    if not asking:
+                        self._ask_home()
+                    elif now - asking >= ASK_S:
+                        self._end_ask()
+                        self._arm_now("away")
         if self.look is not None:
             refusal = self.look_refusal(self.look.screen, True)
             if now - self.look.started >= LOOK_S:
@@ -909,6 +996,7 @@ class Guard:
             "pets": cfg["pets"],
             "armed": self.armed,
             "waiting": bool(self.data["waiting"]),
+            "asking": bool(self.data.get("asking")),
             "since": self.data.get("since") or 0,
             "pro": self.pro,
             "admin": admin,
@@ -923,7 +1011,7 @@ class Guard:
     def panel_state(self) -> str:
         if self.armed:
             return "triggered" if self.story and self.story.title and time.time() - self.story.last < INCIDENT_S else "armed_away"
-        return "arming" if self.data["waiting"] else "disarmed"
+        return "arming" if self.data["waiting"] or self.data.get("asking") else "disarmed"
 
 
 # ---- The still picture, for the phones (signed in) ----
