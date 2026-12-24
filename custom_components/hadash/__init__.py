@@ -54,7 +54,9 @@ from .guard import async_setup as async_setup_guard
 from .vacuum_rooms import async_setup as async_setup_vacuum_rooms
 from .camera_moments import async_setup as async_setup_camera_moments
 from .remember import async_setup as async_setup_remember
+from .where_is import async_setup as async_setup_where_is
 from .manual import async_setup as async_setup_manual
+from .ahead import async_setup as async_setup_ahead
 from .family_board import async_setup as async_setup_family_board
 from .voice_id import async_setup as async_setup_voice_id
 from .assistant import async_register as async_register_assistant
@@ -169,8 +171,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_camera_moments(hass)
     # Remember this: the room as it is now becomes a named memory and a scene; its name brings it back.
     await async_setup_remember(hass)
+    # Where is it (free): the house remembers where things are; private places go only to the asker's phone.
+    await async_setup_where_is(hass)
     # How this home works (free): the home's own manual in plain words, Why on every device, How do I.
     await async_setup_manual(hass)
+    # Tomorrow, played: the automations sure to run on a day, for the film of the day ahead (Pro).
+    await async_setup_ahead(hass)
     # Family board: stars for chores, and chores that come back each morning.
     await async_setup_family_board(hass)
     # Voice ID: the wall knows who is talking (voice_id.py); before the satellites hear anyone.

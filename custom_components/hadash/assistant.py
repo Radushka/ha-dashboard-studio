@@ -67,7 +67,7 @@ OPTIONAL_ENTITY = {"energy": ("sensor",)}
 HOUSE = ("scenes", "doors", "shades", "family", "air", "calendar", "timer", "logbook", "smart", "home", "note",
          "photo", "webpage", "network", "custom", "lights", "energyuse", "upkeep", "intercom", "drive", "hacard", "wifi", "reach")
 TYPES = {"room", *SINGLE, *OPTIONAL_ENTITY, *HOUSE}
-MENU_TYPES = {"page", "climate", "media", "weather", "status", "shades", "family", "scenes", "voice", "video", "news", "checkup", "cameras", "tv", "rooms"}
+MENU_TYPES = {"page", "climate", "media", "weather", "status", "shades", "family", "scenes", "voice", "video", "news", "checkup", "network", "cameras", "tv", "rooms"}
 LOOKS = {
     "aurora": ("classic", "northern", "sunset", "slate"),
     "monochrome": ("black", "graphite"),
@@ -191,7 +191,7 @@ to match (not 10 PM to 7 AM); a rule with only a chime does not change the look.
 Colors are "#rrggbb".
 
 Side menu: layout.menu is a list of {type, entity, label, name}. type is climate (entity), media (entity),
-weather (entity, a weather.* entity), status, shades, family, scenes, voice, video (all videos of the Videos cards), news (all stories of the News cards), checkup or cameras
+weather (entity, a weather.* entity), status, shades, family, scenes, voice, video (all videos of the Videos cards), news (all stories of the News cards), checkup, network (the home network from Home Radar) or cameras
 (every camera on one page; entities limits it to those camera.* entities). menuSide: "left" or "right".
 What a tap does: any card can have actions {tap, hold, double}, each {do, ...}: toggle, run or open {entity},
 screen {screen: a screen id, or "main"}, service {service: "light.turn_on", entity}, room {area}, or (tap only)
