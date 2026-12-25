@@ -100,6 +100,12 @@ HEAL_IGNORE_S = 6 * 3600.0
 HEAL_SETTLE_S = 90.0
 # Where the add-on's log is kept at each restart, to find the add-on's own bug later.
 HEAL_LOGS = "hadash_eufy_heal"
+# "Streaming" with no video in go2rtc for this long is a dry video: it is stopped and started again. A video this
+# owner did not start itself (or started long ago and found dry on a new look) gets the shorter wait.
+# go2rtc is asked every DRY_CHECK_S while a camera streams.
+DRY_S = 8.0
+DRY_FOUND_S = 3.0
+DRY_CHECK_S = 2.0
 # A start answered "already running" with no video arriving after this wait: a stale video, stopped and started again.
 STALE_S = 3.0
 
@@ -299,6 +305,9 @@ class Live:
         self.woke_at = 0.0
         self.live_at = 0.0
         self.fails: list[float] = []
+        self.dry_since = 0.0
+        self.dry_checked = 0.0
+        self.dries = 0
 
     # The screens
 
@@ -390,6 +399,71 @@ class Live:
         self.why = self.why or "the camera did not send video"
         return False
 
+    async def _dry(self) -> bool:
+        """The Eufy integration says "streaming", but no video arrives in go2rtc (the Front Door, 24 Dec 2026).
+
+        After a broken video the integration can keep "streaming" for ever: it restarted the video by itself, the
+        add-on dropped it, and the news never came. This owner then said "live" to every screen and never sent a
+        start, so the screens showed "The live view could not start" and the picture stayed old for 20 hours,
+        until a stop was sent by hand. So "live" is only said while video really arrives: a dry video is stopped
+        (the add-on answers "not running", which sets the integration right) and the loop wakes the camera again.
+        True when the loop should go round again without saying "live"."""
+        now = time.monotonic()
+        if now - self.dry_checked < DRY_CHECK_S:
+            return bool(self.dry_since) and self.step != "live"
+        self.dry_checked = now
+        flows = await self.owner.video_flows(self.entity_id)
+        if flows is not False:
+            self.dry_since = 0.0
+            if flows:
+                self.dries = 0
+            return False
+        self.dry_since = self.dry_since or now
+        if now - self.dry_since < (DRY_S if self.step == "live" or now - self.woke_at < WAKE_S else DRY_FOUND_S):
+            if self.step == "live":
+                return False
+            # Not yet shown as live: wait for the video before saying so.
+            self._say("waking" if self.step in ("sleeping", "waking", "busy") else "retrying")
+            await asyncio.sleep(0.5)
+            return True
+        self.dry_since = 0.0
+        self.live_at = 0.0
+        _LOGGER.warning("%s says it is streaming, but no video arrives, so Dashboard Studio stops it and starts it again", self.entity_id)
+        try:
+            await asyncio.wait_for(self._call("stop_p2p_livestream"), WAKE_S)
+        except Exception as err:  # noqa: BLE001 - "not running" is the expected answer
+            if not isinstance(err, asyncio.TimeoutError) and not _not_running(err):
+                _LOGGER.debug("%s: stop of a dry video failed: %s", self.entity_id, err)
+        if self.streaming():
+            self._set_idle()
+        # Each dry video in a row is a failed start: enough of them while someone watches reach the repair, and the
+        # pauses grow, so an add-on that takes starts but sends nothing is not asked every few seconds for ever.
+        self.dries += 1
+        self.why = "the Eufy add-on sends no video"
+        if self.watched():
+            await self._failed()
+        if self.dries <= len(RETRY_S):
+            self._say("retrying", self.why)
+            await self._pause(RETRY_S[self.dries - 1])
+        else:
+            self._say("resting", self.why)
+            await self._pause(REST_S)
+        return True
+
+    def _set_idle(self) -> None:
+        """The integration still says "streaming" after the stop (without the add-on's "stopped" news it never
+        changes): set its status to idle the way its own "stopped" handler does, so the next start is a real one."""
+        camera = _camera(self.hass, self.entity_id)
+        product = getattr(camera, "product", None)
+        idle = getattr(type(getattr(product, "stream_status", None)), "IDLE", None)
+        if product is None or idle is None:
+            return
+        product.stream_status = idle
+        try:
+            camera.async_write_ha_state()
+        except Exception:  # noqa: BLE001 - the status is what matters
+            pass
+
     async def _stale_cleared(self) -> bool:
         """"Already running" can be another screen's start (fine) or a stale video in the add-on that sends
         nothing (19 Dec 2026). go2rtc tells: no bytes after a moment means stale, so it is stopped and started
@@ -426,7 +500,11 @@ class Live:
             _LOGGER.debug("%s: the video had already ended, so no stop is sent", self.entity_id)
             return
         try:
-            await self._call(f"stop_{way}_livestream")
+            # Never wait for ever: an add-on that does not answer would hold this camera's task, and no screen
+            # could start the camera again.
+            await asyncio.wait_for(self._call(f"stop_{way}_livestream"), WAKE_S)
+        except asyncio.TimeoutError:
+            _LOGGER.debug("%s: no answer to the stop", self.entity_id)
         except Exception as err:  # noqa: BLE001
             if not _not_running(err):
                 _LOGGER.debug("%s: stop failed: %s", self.entity_id, err)
@@ -466,10 +544,13 @@ class Live:
                     continue
                 busy_since = None
                 if self.streaming():
+                    if way == "p2p" and await self._dry():
+                        continue
                     tries = 0
                     self._say("live")
                     await asyncio.sleep(1.0)
                     continue
+                self.dry_since = 0.0
                 # Not streaming while someone wants it: first wake, or the video ended by itself.
                 if self.live_at and time.monotonic() - self.live_at < SHORT_LIVE_S and self.watched():
                     # The video ended a few seconds after it started: what a stuck add-on does.

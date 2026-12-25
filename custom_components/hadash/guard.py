@@ -1258,7 +1258,13 @@ def ws_home(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "hadash/guard/still", vol.Required("token"): vol.All(str, vol.Length(max=40)), vol.Required("d"): vol.All(str, vol.Length(max=MAX_STILL * 4 // 3 + 8))}
+    {
+        vol.Required("type"): "hadash/guard/still",
+        vol.Required("token"): vol.All(str, vol.Length(max=40)),
+        vol.Required("d"): vol.All(str, vol.Length(max=MAX_STILL * 4 // 3 + 8)),
+        # The page sends every Guard message with its screen name; without this key the picture was refused (24 Dec 2026).
+        vol.Optional("screen", default=""): vol.All(str, vol.Length(max=80)),
+    }
 )
 @websocket_api.async_response
 async def ws_still(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
