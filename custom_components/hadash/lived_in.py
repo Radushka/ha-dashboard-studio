@@ -15,9 +15,12 @@ together (a scene, a room) stay together.
    house, then everything goes back as it was before, except what a person changed or a room where someone moves.
 5. A light that someone changes during the evening (an app, a wall switch, an automation) is left alone from then on.
 6. The evening ends at 4 AM at the latest; the lights go back as they were.
+7. Days away, marked on the calendar's year page ("We are away"): on those evenings it starts by itself, even when
+   it is turned off for every other day, and no phone is asked. Everyone must still be out.
 
 Stored: {"enabled", "ask", "shades", "evening" (the evening already asked or run), "declined", "trip", "replayed" (days
-that were replays, never used as a model), "run" (the evening in progress), "last" (the summary of the last evening)}.
+that were replays, never used as a model), "run" (the evening in progress), "last" (the summary of the last evening),
+"away" (the days away, [{"from": "2027-02-14", "to": "2027-02-21"}], both ends included)}.
 """
 
 from __future__ import annotations
@@ -52,6 +55,9 @@ STORAGE_KEY = "hadash.lived_in"
 NIGHT_END_H = 4
 # Everyone away at least this long before it starts or asks.
 AWAY_FOR_S = 20 * 60
+# Days away from the calendar: how many ranges are kept, and how long one may be.
+AWAY_MAX = 40
+AWAY_LONGEST_DAYS = 366
 # Evening: from this long before sunset.
 DUSK_EARLY_S = 30 * 60
 # Too late to start: less than this before the night ends.
@@ -96,6 +102,33 @@ def night_end(now: datetime) -> datetime:
 def evening_of(now: datetime) -> date:
     """The evening that holds this moment: 1 AM belongs to the day before."""
     return (dt_util.as_local(now) - timedelta(hours=NIGHT_END_H)).date()
+
+
+def merge_away(ranges: list[dict[str, str]], start: date, end: date, on: bool, today: date) -> list[dict[str, str]]:
+    """The days away with these days added (ranges that touch become one) or taken away (every range they touch).
+
+    Ranges that ended before yesterday are dropped; at most AWAY_MAX stay.
+    """
+    if end < start:
+        start, end = end, start
+    end = min(end, start + timedelta(days=AWAY_LONGEST_DAYS))
+    out: list[tuple[date, date]] = []
+    for r in ranges:
+        try:
+            a, b = date.fromisoformat(r["from"]), date.fromisoformat(r["to"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if b < today - timedelta(days=1):
+            continue
+        if b < start - timedelta(days=1) or a > end + timedelta(days=1):
+            out.append((a, b))
+        elif on:
+            start, end = min(a, start), max(b, end)
+        elif b < start or a > end:
+            out.append((a, b))
+    if on and end >= today - timedelta(days=1):
+        out.append((start, end))
+    return [{"from": a.isoformat(), "to": b.isoformat()} for a, b in sorted(out)[:AWAY_MAX]]
 
 
 def model_days(evening: date, replayed: set[str]) -> list[date]:
@@ -199,6 +232,7 @@ class LivedIn:
             "replayed": [],
             "run": None,
             "last": None,
+            "away": [],
         }
         self._away_since: float | None = None
         self._unsubs: list[Callable[[], None]] = []
@@ -406,7 +440,8 @@ class LivedIn:
             self._away_since = time.time()
         if self.data.get("run"):
             return
-        if not self.data.get("enabled") or time.time() - self._away_since < AWAY_FOR_S:
+        planned = self.away_on(evening_of(now))
+        if not (self.data.get("enabled") or planned) or time.time() - self._away_since < AWAY_FOR_S:
             return
         if not self.evening_started(now) or night_end(now).timestamp() - now.timestamp() < LATE_S:
             return
@@ -414,7 +449,7 @@ class LivedIn:
         if self.data.get("evening") == evening:
             return
         self.data["evening"] = evening
-        if self.pro() and self.data.get("ask", True) and not self.data.get("trip"):
+        if self.pro() and self.data.get("ask", True) and not self.data.get("trip") and not planned:
             # No phone to ask: it starts by itself, as it would without Pro.
             if await self._ask():
                 self._tell()
@@ -756,7 +791,7 @@ class LivedIn:
         run = self.data.get("run")
         if run:
             return "running"
-        if not self.data.get("enabled"):
+        if not self.data.get("enabled") and not self.away_on(evening_of(dt_util.now())):
             return "off"
         if not self._everyone_away():
             return "ready"
@@ -779,6 +814,8 @@ class LivedIn:
             "state": self.state_word(),
             "away": self._everyone_away(),
             "lights": len(self.things(False)),
+            "away_days": self.away_days(),
+            "planned": self.away_on(evening_of(dt_util.now())),
         }
         sunset = self._sun(dt_util.now().date(), SUN_EVENT_SUNSET)
         if sunset is not None:
@@ -804,6 +841,20 @@ class LivedIn:
         elif last and last.get("none") and time.time() - last.get("at", 0) < LAST_S:
             out["last"] = last
         return out
+
+    # Days away, from the calendar's year page.
+
+    def away_days(self) -> list[dict[str, str]]:
+        return [r for r in self.data.get("away") or [] if isinstance(r, dict) and r.get("from") and r.get("to")]
+
+    def away_on(self, evening: date) -> bool:
+        key = evening.isoformat()
+        return any(r["from"] <= key <= r["to"] for r in self.away_days())
+
+    def set_away(self, start: date, end: date, on: bool) -> list[dict[str, str]]:
+        self.data["away"] = merge_away(self.away_days(), start, end, on, dt_util.now().date())
+        self._tell()
+        return self.data["away"]
 
     async def set(self, change: dict[str, Any]) -> None:
         for key in ("enabled", "ask", "shades"):
@@ -848,7 +899,7 @@ async def async_setup(hass: HomeAssistant) -> None:
     store = LivedIn(hass)
     await store.async_load()
     hass.data[LIVED_IN] = store
-    for command in (ws_subscribe, ws_set, ws_start, ws_stop, ws_preview):
+    for command in (ws_subscribe, ws_set, ws_start, ws_stop, ws_preview, ws_away):
         websocket_api.async_register_command(hass, command)
 
     async def lived_in(call: ServiceCall) -> None:
@@ -913,3 +964,20 @@ async def ws_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnec
         connection.send_result(msg["id"], {"pro": False})
         return
     connection.send_result(msg["id"], {"pro": True, "tonight": await store.preview()})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/lived_in/away",
+        vol.Optional("from"): cv.date,
+        vol.Optional("to"): cv.date,
+        vol.Optional("on", default=True): bool,
+    }
+)
+@callback
+def ws_away(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The days away. With "from" and "to": adds them (on) or takes away every range they touch (on: false)."""
+    store: LivedIn = hass.data[LIVED_IN]
+    if "from" in msg and "to" in msg:
+        store.set_away(msg["from"], msg["to"], msg["on"])
+    connection.send_result(msg["id"], {"days": store.away_days(), "enabled": bool(store.data.get("enabled")), "lights": len(store.things(False))})
