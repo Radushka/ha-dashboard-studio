@@ -979,5 +979,11 @@ def ws_away(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     """The days away. With "from" and "to": adds them (on) or takes away every range they touch (on: false)."""
     store: LivedIn = hass.data[LIVED_IN]
     if "from" in msg and "to" in msg:
+        from .camera_ask import guests_here  # noqa: PLC0415
+
+        if guests_here(hass):
+            # Guest mode or a rental stay: guests read the calendar but never say when the home is empty.
+            connection.send_error(msg["id"], "guests", "Days away cannot be changed while guests are here")
+            return
         store.set_away(msg["from"], msg["to"], msg["on"])
     connection.send_result(msg["id"], {"days": store.away_days(), "enabled": bool(store.data.get("enabled")), "lights": len(store.things(False))})
