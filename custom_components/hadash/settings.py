@@ -404,6 +404,9 @@ SETTINGS: list[Setting] = [
     _s("Side of the screen", "Side menu", "menu left right side", tab="menu", path=("menuSide",), kind="choice", default="left",
        choices={"left": "Left", "right": "Right"}),
     _s("Side menu", "Buttons", "menu buttons views navigation", tab="menu", note="The menu list; use dashboard_save_screen."),
+    _s("Menu buttons for guests", "Buttons", "guest guests guest room guest mode show to guests hide menu button cameras flights wifi visitor", tab="menu",
+       note="Each menu item's guest: \"show\" keeps it for guests (guest mode and a Guest room screen), \"hide\" takes it away. "
+            "Usual: a Guest room screen keeps only Weather; guest mode hides Family, Checkup, Network and Cameras. Cameras stay off until the host shows them."),
     _s("Guide button", "Buttons", "guide manual how this home works how it works explain why automation automations plain words guest sitter babysitter nanny parents handover new owners sell rent print help", tab="menu",
        note="A menu item of type manual: How this home works, the home's own manual in plain words (rooms, what to use, what happens by itself, notes), with guides for a guest, a sitter and new owners (Pro) that print."),
     _s("Rooms button", "Buttons", "rooms floors home menu button areas plan", tab="menu",
