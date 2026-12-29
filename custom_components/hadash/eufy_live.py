@@ -301,7 +301,7 @@ class Live:
         self.task: asyncio.Task | None = None
         self.held_until = 0.0
         self.next_viewer = 0
-        self.early_at = 0.0
+        self.early_at = -EARLY_GAP_S  # not 0: this clock starts at 0 when the machine starts, and a ring then was missed
         self.woke_at = 0.0
         self.live_at = 0.0
         self.fails: list[float] = []

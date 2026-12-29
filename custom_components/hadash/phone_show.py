@@ -45,7 +45,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import PRO, TVS
 from .send import SEND, Sender
-from .voice import VOICE
+from .voice import VOICE, Wall
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -229,9 +229,17 @@ class Shows:
         command = {"action": "show", "show": show_id}
         for wall in walls:
             wall.send(command)
-        if not walls:
-            sender.pending[screen["id"]] = (command, time.monotonic())
         return show, not walls
+
+    @callback
+    def joined(self, wall: Wall) -> None:
+        """A screen started listening: a show that runs there is shown (again). A TV in another app may still count as
+        listening while its page sleeps, so what start() sent is lost; its page joins anew when the app comes to the
+        front (Kitchen TV, 29 Dec 2026). The same after a page loaded again in the middle of a show. A page that shows
+        it already ignores this."""
+        for show in self.shows.values():
+            if show.screen == wall.screen:
+                wall.send({"action": "show", "show": show.id})
 
     async def end(self, show: Show) -> None:
         if self.shows.pop(show.id, None) is None:

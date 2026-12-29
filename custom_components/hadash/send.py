@@ -334,6 +334,9 @@ class Sender:
         waiting = self.pending.pop(wall.screen, None)
         if waiting and time.monotonic() - waiting[1] < PENDING_FOR:
             wall.send(waiting[0])
+        # Photos and videos from a phone run for a while: a screen that comes back finds its show again.
+        if shows := self.hass.data.get("hadash_phone_shows"):
+            shows.joined(wall)
 
     async def _details(self, vid: str) -> dict[str, Any]:
         """The title and channel, from YouTube's public oEmbed (no key). Optional: the video plays without them."""
