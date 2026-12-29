@@ -77,6 +77,7 @@ from .photos import PhotoView
 from .satellite import Satellites
 from .satellite import async_register as async_register_satellites
 from .send import async_setup as async_setup_send
+from .phone_show import async_setup as async_setup_phone_show
 from .hello import async_register as async_register_hello
 from .throw import async_register as async_register_throw
 from .follow import async_setup as async_setup_follow
@@ -151,6 +152,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async_register_satellites(hass)
     # Send to screen (Pro): the Share button on an iPhone or a Mac starts a YouTube video on a wall screen or TV.
     await async_setup_send(hass)
+    # The same for the phone's own photos and videos: a show on a wall screen, deleted when it ends (Pro).
+    await async_setup_phone_show(hass)
     # Morning hello (Pro): who was greeted today, across all tablets.
     async_register_hello(hass)
 
