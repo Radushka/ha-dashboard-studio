@@ -9,11 +9,12 @@ deleted when the show ends: closed on the wall or the phone, nobody touched it f
 Each photo is written again without its hidden facts (the place it was taken). "Keep" is the person's own choice: it
 copies the show into Home Assistant's Media, where the screensaver can use it.
 
-GET  /api/hadash/show/screens                {pro, screens: [{id, name, tv, on}]}
+GET  /api/hadash/show/screens                {pro, most, screens: [{id, name, tv, on}]}
 POST /api/hadash/show/start                  {screen, items: [{kind, w, h, seconds?, thumb?}]} -> {show, where, waking}
 POST /api/hadash/show/<show>/put/<n>         the file as the body (JPEG or MP4)
 GET  /api/hadash/show/<show>                 where the show is now, for the phone
 POST /api/hadash/show/<show>/do              {do: go|play|pause|end|keep, at?}
+                                             {do: seek, time}: to this second of the video
                                              {do: item, at, w, h, seconds?, thumb?}: more about one item, once known
 GET  /api/hadash/show/<show>/file/<n>?t=     the file for the wall (an <img> cannot send headers: a random token)
 """
@@ -50,7 +51,7 @@ _LOGGER = logging.getLogger(__name__)
 
 SHOWS = "hadash_phone_shows"
 PATH = "/api/hadash/show"
-MAX_ITEMS = 100
+MAX_ITEMS = 300
 PHOTO_BYTES = 40 * 1024 * 1024
 VIDEO_BYTES = 2 * 1024 * 1024 * 1024
 # The disk keeps at least this much free.
@@ -91,6 +92,9 @@ class Show:
     folder: Path
     at: int = 0
     playing: bool = True
+    # How far the video on the screen is, as the wall last said, and when it said so.
+    second: float = 0
+    timed: float = field(default_factory=time.monotonic)
     born: float = field(default_factory=time.monotonic)
     touched: float = field(default_factory=time.monotonic)
     fed: float = field(default_factory=time.monotonic)
@@ -116,9 +120,16 @@ class Show:
         """All of it, for a wall that starts to show it."""
         return {"by": self.by, "at": self.at, "playing": self.playing, "items": [self.item(n) for n in range(len(self.items))]}
 
+    def now(self) -> float:
+        """How far the video is: the wall's last word, and the clock since then while it plays."""
+        item = self.items[self.at]
+        if item.kind != "video":
+            return 0
+        return min(item.seconds, self.second + (time.monotonic() - self.timed if self.playing and self.second else 0))
+
     def brief(self) -> dict[str, Any]:
         """For the phone: where the show is. No pictures, the phone has them."""
-        return {"at": self.at, "playing": self.playing, "seen": bool(self.listeners), "kept": self.kept, "ended": self.ended}
+        return {"time": round(self.now(), 1), "at": self.at, "playing": self.playing, "seen": bool(self.listeners), "kept": self.kept, "ended": self.ended}
 
     @callback
     def tell(self, change: dict[str, Any]) -> None:
@@ -166,6 +177,12 @@ def _number(value: Any, low: float, high: float, default: float) -> float:
         return max(low, min(high, float(value)))
     except (TypeError, ValueError, OverflowError):
         return default
+
+
+def _second(value: Any) -> float | None:
+    """A second in a video; anything else is no second at all."""
+    second = _number(value, 0, 6 * 3600, -1)
+    return second if second >= 0 else None
 
 
 def _item(raw: dict[str, Any]) -> Item:
@@ -238,7 +255,8 @@ class Shows:
                     if not item.file and not item.failed and not item.busy:
                         item.failed = True
                         show.tell({"item": n, **show.item(n)})
-            quiet = QUIET_FOR + sum(i.seconds for i in show.items)
+            # Once around with nobody touching it is always allowed: a photo stays 8 seconds.
+            quiet = QUIET_FOR + sum(i.seconds or 8 for i in show.items)
             nothing = all(i.failed for i in show.items)
             if nothing or now - show.touched > quiet or now - show.seen > UNSEEN_FOR or now - show.born > OLDEST:
                 await self.end(show)
@@ -309,7 +327,7 @@ class Shows:
                 item.failed = item.file is None
                 show.tell({"item": n, **show.item(n)})
 
-    async def do(self, show: Show, what: str, at: int | None, auto: bool = False) -> bool:
+    async def do(self, show: Show, what: str, at: int | None, auto: bool = False, second: float | None = None) -> bool:
         if not auto:
             show.touched = time.monotonic()
         if what == "end":
@@ -317,9 +335,20 @@ class Shows:
             return True
         if what == "keep":
             return await self.keep(show)
+        if what in ("seek", "time"):
+            if second is None or second < 0:
+                return False
+            show.second, show.timed = second, time.monotonic()
+            # "time" is only the wall's word on how far it is; "seek" is a wish, for the wall.
+            if what == "seek":
+                show.tell({"seek": round(second, 2)})
+            return True
         if what == "go" and at is not None:
-            show.at = max(0, min(len(show.items) - 1, at))
+            at = max(0, min(len(show.items) - 1, at))
+            if at != show.at:
+                show.at, show.second = at, 0
         elif what in ("play", "pause"):
+            show.second, show.timed = show.now(), time.monotonic()
             show.playing = what == "play"
         else:
             return False
@@ -391,7 +420,7 @@ class ScreensView(HomeAssistantView):
         hass: HomeAssistant = request.app["hass"]
         # Only screens that can show something now: a tablet that is on, or a TV that can be woken.
         screens = [s for s in hass.data[SEND].screens() if s["on"] or s["tv"]]
-        return _json({"pro": _pro(hass), "screens": screens})
+        return _json({"pro": _pro(hass), "most": MAX_ITEMS, "screens": screens})
 
 
 class StartView(HomeAssistantView):
@@ -433,7 +462,11 @@ class StateView(HomeAssistantView):
 
     async def get(self, request: web.Request, show_id: str) -> web.Response:
         show = _mine(request, show_id)
-        return _json(show.brief()) if show else _json({"ended": True}, 410)
+        if show is None:
+            return _json({"ended": True}, 410)
+        # The phone is still here, perhaps busy for minutes with the copy of a long video.
+        show.fed = time.monotonic()
+        return _json(show.brief())
 
 
 class DoView(HomeAssistantView):
@@ -454,7 +487,7 @@ class DoView(HomeAssistantView):
             show.fed = time.monotonic()
             show.tell({"item": at, **show.item(at)})
             return _json({"ok": True, **show.brief()})
-        ok = await request.app["hass"].data[SHOWS].do(show, str(data.get("do") or ""), at if type(at) is int else None)
+        ok = await request.app["hass"].data[SHOWS].do(show, str(data.get("do") or ""), at if type(at) is int else None, second=_second(data.get("time")))
         return _json({"ok": ok, **show.brief()}, 200 if ok else 400)
 
 
@@ -508,8 +541,9 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     {
         vol.Required("type"): "hadash/show/do",
         vol.Required("show"): str,
-        vol.Required("do"): vol.In(("go", "play", "pause", "end")),
+        vol.Required("do"): vol.In(("go", "play", "pause", "end", "seek", "time")),
         vol.Optional("at"): int,
+        vol.Optional("time"): vol.All(vol.Coerce(float), vol.Range(min=0, max=6 * 3600)),
         vol.Optional("auto", default=False): bool,
     }
 )
@@ -517,7 +551,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 async def ws_do(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """A touch on the wall, or the wall's own next photo (auto)."""
     show = hass.data[SHOWS].shows.get(msg["show"])
-    ok = await hass.data[SHOWS].do(show, msg["do"], msg.get("at"), msg["auto"]) if show else False
+    ok = await hass.data[SHOWS].do(show, msg["do"], msg.get("at"), msg["auto"], msg.get("time")) if show else False
     connection.send_result(msg["id"], {"ok": ok})
 
 
