@@ -139,7 +139,9 @@ Cards about one device ("entity" is required, of the kinds given):
 - tv: a TV and whatever app plays on it, with a big pause and a touch pad remote (media_player of a TV, or
   "firetv:<address>" for a Fire TV set up with Add a Fire TV); sound: the player for the volume (a sound bar);
   doorPause: true pauses the TV when someone rings the doorbell (Pro).
-- camera: a camera (camera); live: "tap" | "always" | "never".
+- camera: a camera (camera); live: "tap" | "always" | "never". One tile for several cameras: follow: [more cameras];
+  it shows entity while all is quiet and turns to the one that sees a person or whose doorbell rings. followMotion:
+  those of follow that also count other movement (trees and cars too; only when the user asks).
 - graph: a chart of a sensor (sensor); hours: 6, 24 (default), 48, 168 (a week), 720 (a month), 2160 (3 months)
   or 8760 (a year).
   Optional chart: {kind: "line" | "area" | "bars" | "donut" (donut = each sensor's share of the whole: the main
@@ -442,7 +444,7 @@ def check_layout(hass: HomeAssistant, layout: Any, main: bool, own_look: bool = 
                 errors.append(f"{where}: area {w.get('area')!r} does not exist. Areas: {', '.join(sorted(areas.values()))}.")
         if "actions" in w:
             errors.extend(f"{where}: {p}" for p in _action_problems(w["actions"], known, area_names, areas))
-        for key in ("entities", "scenes", "exclude"):
+        for key in ("entities", "scenes", "exclude", "follow", "followMotion"):
             ids = w.get(key)
             if ids is None:
                 continue

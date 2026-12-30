@@ -387,6 +387,8 @@ SETTINGS: list[Setting] = [
     _s("Show the current temperature line", "Cards", "forecast now line", tab="screen", note="The forecast card's current value."),
     _s("Hours ahead", "Cards", "forecast hours", tab="screen", note="The forecast card's hours value."),
     _s("Live video", "Cards", "camera stream live always tap", tab="screen", note="The camera card's live value."),
+    _s("Follow the action", "Cards", "camera follow action motion person dynamic switch automatic several cameras one tile turn doorbell who is there", tab="screen",
+       note="A camera card's follow value: a list of more cameras. The card shows its entity while all is quiet, and turns to the one that sees a person or whose doorbell rings. followMotion: the ones of them that also count other movement."),
     _s("TV pauses for the doorbell", "Cards", "tv television netflix doorbell pause resume remote", tab="screen", pro="tvdoor",
        note="The TV card's doorPause value (true or false). A TV card is type tv with entity (a TV's media player, or firetv:<address>) and optional sound (the player for the volume)."),
     _s("Music card styles", "Cards", "turntable sleeve record vinyl music player living cover canvas spotify video", tab="screen", pro="music", note="The media card's music value."),
