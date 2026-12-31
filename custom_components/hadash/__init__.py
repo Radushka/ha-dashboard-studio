@@ -58,6 +58,7 @@ from .remember import async_setup as async_setup_remember
 from .where_is import async_setup as async_setup_where_is
 from .manual import async_setup as async_setup_manual
 from .ahead import async_setup as async_setup_ahead
+from .bins import async_setup as async_setup_bins
 from .family_board import async_setup as async_setup_family_board
 from .voice_id import async_setup as async_setup_voice_id
 from .assistant import async_register as async_register_assistant
@@ -69,6 +70,7 @@ from .ears import async_register as async_register_ears
 from .firetv import TvStore
 from .layout import LayoutStore
 from .news import async_register as async_register_news
+from .planes import async_register as async_register_planes
 from .radar import async_register as async_register_radar
 from .pages import FreshPageView
 from .hand_model import async_setup_hand_model
@@ -144,6 +146,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     # News cards: feeds read here, with small copies of their pictures.
     async_register_news(hass)
     async_register_radar(hass)
+    # Planes over the home: asked for only while a screen shows them.
+    async_register_planes(hass)
     # Talk to the wall: Assist sentences that name a wall screen ("show the front door on the kitchen tablet").
     async_register_voice(hass)
     hass.data[SATELLITES] = Satellites(hass)
@@ -183,6 +187,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_ahead(hass)
     # Family board: stars for chores, and chores that come back each morning.
     await async_setup_family_board(hass)
+    # The bins are out: one tap on the bin, and every screen stops reminding the family.
+    await async_setup_bins(hass)
     # Voice ID: the wall knows who is talking (voice_id.py); before the satellites hear anyone.
     await async_setup_voice_id(hass)
     await async_setup_phones(hass)

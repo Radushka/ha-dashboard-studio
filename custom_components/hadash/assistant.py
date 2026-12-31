@@ -1445,10 +1445,13 @@ async def day_briefing(hass: HomeAssistant, assistant: str | None, device_id: st
                 blocking=True, return_response=True,
             )
             private = screen_private_calendars(hass, device_id)
+            # Bins that are out already are not said again (bins.py).
+            bins = hass.data.get("hadash_bins")
             events = [
                 {"what": "Busy", "start": e.get("start"), "calendar": "private"} if cal in private
                 else {"what": e.get("summary"), "start": e.get("start"), "calendar": cal}
                 for cal, data in (resp or {}).items() for e in (data or {}).get("events", [])
+                if not (bins and bins.is_out(max(str(e.get("start") or "")[:10], now.date().isoformat()), str(e.get("summary") or "")))
             ]
             out["events_today"] = sorted(events, key=lambda e: str(e["start"]))[:8]
         except Exception:  # noqa: BLE001 - a calendar that does not answer

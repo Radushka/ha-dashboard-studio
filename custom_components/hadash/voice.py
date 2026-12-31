@@ -67,6 +67,15 @@ SENTENCES: dict[str, list[str]] = {
         "(borra|elimina) [todas] mis notificaciones",
         "(wis|verwijder) [al] [mijn] [de] meldingen",
     ],
+    # Test the alarms together (safety.py, free). The same words as the tablets (renderer lib/alarmTest.ts).
+    "alarm_test": [
+        "(i am|i'm|we are|we're) testing [the|our|my] [smoke|fire] (alarms|alarm|detectors)",
+        "(test|start testing) [the|our|my] [smoke|fire] (alarms|detectors) [together]",
+        "(je teste|nous testons|on teste) [les|nos|mes] (alarmes|détecteurs) [de fumée|incendie]",
+        "(ich teste|wir testen) [die|unsere] (rauchmelder|melder|feuermelder)",
+        "(estoy probando|estamos probando|vamos a probar) [las|los|nuestras] (alarmas|detectores) [de humo]",
+        "(ik test|we testen|wij testen) [de|onze] (rookmelders|melders|brandmelders)",
+    ],
     "off": [
         "turn off [the] {where} screen",
         "turn [the] {where} screen off",
@@ -288,10 +297,16 @@ def async_register(hass: HomeAssistant) -> None:
         hass.data[NOTICES].read(None)
         return waiting_w("cleared", waiting_lang(user_input.language))
 
+    async def alarm_test(user_input: Any, result: Any) -> str | None:
+        """ "I am testing the alarms": ten minutes in which an alarm ticks its room instead of the emergency."""
+        from .safety import SAFETY
+
+        return hass.data[SAFETY].test_voice(user_input.language)
+
     # A change in Home Assistant's Assist must never stop the dashboards from loading: only the sentences go.
     try:
         manager = get_agent_manager(hass)
-        pairs = [(SENTENCES["show"], show), (SENTENCES["off"], off), (SENTENCES["waiting"], waiting), (SENTENCES["waiting_clear"], waiting_clear)]
+        pairs = [(SENTENCES["show"], show), (SENTENCES["off"], off), (SENTENCES["waiting"], waiting), (SENTENCES["waiting_clear"], waiting_clear), (SENTENCES["alarm_test"], alarm_test)]
         pairs += [(VOLUME_SENTENCES[kind], volume(kind)) for kind in ("louder", "quieter", "volume")]
         pairs.append((CLEAN_SENTENCES, clean))
         for sentences, call in pairs:

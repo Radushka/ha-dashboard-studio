@@ -301,7 +301,7 @@ SETTINGS: list[Setting] = [
        path=("theme", "moments", "special"), scope="house", kind="switch", default=True, on_unless_false=True,
        note="On a holiday the light turns a little warmer and the clock's day line wishes it, like Merry Christmas."),
     _moment("Needs you soon", "soon", "Home moments", "soon urgent fridge freezer door left open cold rain window minutes"),
-    _s("Emergencies", "Home moments", "emergency smoke fire carbon monoxide co gas leak water alarm"),
+    _s("Emergencies", "Home moments", "emergency smoke fire carbon monoxide co gas leak water alarm test testing silent"),
     _s("Sounds you can see", "Home moments", "deaf hard of hearing hearing loss hear sound sounds light flash blink visual alert doorbell timer call accessibility sourd malentendant gehörlos schwerhörig sordo doof slechthorend",
        note="For people who do not hear well: the doorbell, timers, a call and more become light and large words on the screens. It is turned on in the Studio's Home moments. It does not replace a certified alarm."),
     _s("Habits the home learned", "Home moments", "habits learn learned routine suggest suggestion automation idea hunch pattern lights off bedtime sunset porch every night tile card",
