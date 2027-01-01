@@ -227,6 +227,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_answer)
     websocket_api.async_register_command(hass, ws_now)
+    websocket_api.async_register_command(hass, ws_command)
 
     # The conversation integration keeps sentence triggers even before it has started.
     try:
@@ -405,3 +406,44 @@ def ws_now(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg:
     turns = [(now - t["ago"], t["heard"].strip(), t["answer"].strip()) for t in msg["recent"] if t["heard"].strip()]
     voice.now[key] = ScreenNow(doing, turns[-MAX_NOW_TURNS:], now)
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hadash/voice/command",
+        vol.Required("text"): vol.All(str, vol.Length(max=1000)),
+        vol.Optional("device_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_command(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Do a home command that Home Assistant's own sentences know word for word, or answer null: then the AI gets it.
+
+    Not Home Assistant's conversation/process: since 2026.9 that agent also guesses, and it skips the words it does
+    not know. "What is the time in Moldova" got the local time, and "don't turn on the kitchen lights" turned them on.
+    This is the same exact match that Home Assistant itself uses in front of an AI ("prefer handling commands
+    locally")."""
+    from homeassistant.components import conversation
+    from homeassistant.helpers import chat_session, intent
+
+    language = hass.config.language
+    said = conversation.ConversationInput(
+        text=msg["text"],
+        context=connection.context(msg),
+        conversation_id=None,
+        device_id=msg.get("device_id"),
+        satellite_id=None,
+        language=language,
+        agent_id=conversation.HOME_ASSISTANT_AGENT,
+    )
+    with (
+        chat_session.async_get_chat_session(hass, None) as session,
+        conversation.async_get_chat_log(hass, session, said) as chat_log,
+    ):
+        response: intent.IntentResponse | None
+        if (spoken := await conversation.async_handle_sentence_triggers(hass, said, chat_log)) is not None:
+            response = intent.IntentResponse(language=language)
+            response.async_set_speech(spoken)
+        else:
+            response = await conversation.async_handle_intents(hass, said, chat_log)
+    connection.send_result(msg["id"], {"response": response.as_dict() if response is not None else None})

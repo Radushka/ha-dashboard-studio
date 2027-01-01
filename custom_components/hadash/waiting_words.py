@@ -38,6 +38,13 @@ W: dict[str, dict[str, str]] = {
     "rang": {"en": "the doorbell rang {n} times", "fr": "on a sonné {n} fois", "de": "es hat {n} Mal geklingelt", "es": "el timbre sonó {n} veces", "nl": "de deurbel ging {n} keer"},
     "came": {"en": "a package came", "fr": "un colis est arrivé", "de": "ein Paket kam an", "es": "llegó un paquete", "nl": "er kwam een pakket"},
     "opened": {"en": "{name} opened", "fr": "{name} s'est ouverte", "de": "{name} ging auf", "es": "se abrió {name}", "nl": "{name} ging open"},
+    # Studio Sense (brain.py).
+    "b_long": {"en": "{name} has been on or open for {time}, longer than usual.", "fr": "{name} est allumé ou ouvert depuis {time}, plus longtemps que d'habitude.", "de": "{name} ist seit {time} an oder offen, länger als sonst.", "es": "{name} lleva {time} encendido o abierto, más de lo normal.", "nl": "{name} is al {time} aan of open, langer dan normaal."},
+    "b_late": {"en": "{name} is usually off or closed by now.", "fr": "D'habitude, {name} est déjà éteint ou fermé à cette heure.", "de": "{name} ist um diese Zeit sonst schon aus oder zu.", "es": "A esta hora {name} suele estar apagado o cerrado.", "nl": "{name} is op dit tijdstip meestal al uit of dicht."},
+    "b_empty": {"en": "Nobody is home, and {name} is on.", "fr": "Il n'y a personne à la maison, et {name} est allumé.", "de": "Niemand ist zu Hause, und {name} ist an.", "es": "No hay nadie en casa, y {name} está encendido.", "nl": "Er is niemand thuis, en {name} is aan."},
+    "b_heating": {"en": "The heating is running, and {name} is open.", "fr": "Le chauffage tourne, et {name} est ouvert.", "de": "Die Heizung läuft, und {name} ist offen.", "es": "La calefacción está en marcha, y {name} está abierto.", "nl": "De verwarming staat aan, en {name} is open."},
+    "b_cooling": {"en": "The cooling is running, and {name} is open.", "fr": "La climatisation tourne, et {name} est ouvert.", "de": "Die Klimaanlage läuft, und {name} ist offen.", "es": "El aire acondicionado está en marcha, y {name} está abierto.", "nl": "De airco staat aan, en {name} is open."},
+    "b_range": {"en": "{name} is at {n}, which is not normal.", "fr": "{name} est à {n}, ce n'est pas normal.", "de": "{name} zeigt {n}, das ist nicht normal.", "es": "{name} marca {n}, y no es lo normal.", "nl": "{name} staat op {n}, dat is niet normaal."},
     "and": {"en": "and", "fr": "et", "de": "und", "es": "y", "nl": "en"},
     "minutes": {"en": "{n} minutes", "fr": "{n} minutes", "de": "{n} Minuten", "es": "{n} minutos", "nl": "{n} minuten"},
     "hour": {"en": "about an hour", "fr": "environ une heure", "de": "etwa einer Stunde", "es": "casi una hora", "nl": "ongeveer een uur"},
@@ -106,6 +113,13 @@ def say(n: dict[str, Any], language: str) -> str:
     things = n.get("things") or []
     name = things[0]["name"] if things else ""
     more = len(things) - 1
+    if kind == "brain":
+        th = n["thought"]
+        if th["kind"] == "look":
+            return str(th["say"])
+        key = f"b_{th['doing']}" if th["kind"] == "against" else f"b_{th['kind']}"
+        some = _join([x["name"] for x in things[:3]], language)
+        return w(key, language, name=some, time=_since(int((dt_util.utcnow().timestamp() - float(th.get("since") or 0)) // 60), language), n=th.get("value"))
     if kind == "note":
         return str(n.get("text") or "")
     if kind == "reminder":

@@ -1,7 +1,10 @@
 """Planes over your home: what flies near the home now, and where it goes.
 
-The positions and the routes come from adsb.lol (open data, ODbL 1.0; free, no key, 500 requests a day for each internet
-address). Airline names (airlines.json) come from the Virtual Radar Server standing data (CC0).
+The positions come from adsb.lol (open data, ODbL 1.0; free, no key, 500 requests a day for each internet address).
+The routes, airline names (airlines.json) and airports (airports.json) come from the Virtual Radar Server standing data
+(CC0, github.com/vradarserver/standing-data): one small public list for each airline, read once a week. So nobody is told
+which flights pass here, and routes still come when adsb.lol's own route service does not answer (it did not on
+31 December 2026).
 
 Home Assistant asks, never the screens, once for the whole home, and only while a screen shows the planes. The service
 gets a place rounded to a tenth of a degree (up to about 8 km away), never the home's own. Between two requests the
@@ -17,6 +20,7 @@ import json
 import logging
 import math
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -38,6 +42,8 @@ CREDIT = "Data: adsb.lol (ODbL)"
 HEADERS = {"User-Agent": f"DashboardStudio/{VERSION} (Home Assistant; +https://lukaps.com/dashboardstudio/)"}
 WAIT = ClientTimeout(total=15)
 AIRLINES_FILE = Path(__file__).parent / "airlines.json"
+AIRPORTS_FILE = Path(__file__).parent / "airports.json"
+ROUTES = "https://raw.githubusercontent.com/vradarserver/standing-data/main/routes/schema-01"
 
 # How far around the (rounded) home the service is asked, in nautical miles, and how far a plane is kept, in km.
 RADIUS_NM = 90
@@ -51,8 +57,11 @@ AHEAD = 150
 OPEN, NEAR, QUIET, SAVING = 45, 90, 240, 420
 # A plane is this many seconds from passing over: worth a route and a closer look.
 SOON = 720
-# A route is asked again after half a day; a flight nobody knows after two hours.
-ROUTE_FOR, UNKNOWN_FOR = 12 * 3600, 2 * 3600
+# An airline's list of routes is read again after a week; after an hour when it did not come.
+LIST_FOR, LIST_RETRY = 7 * DAY, 3600
+# Lists kept at once (about 100 KB each), and read in one go.
+LISTS, LISTS_AT_ONCE = 60, 20
+LIST_WAIT = ClientTimeout(total=10)
 # After this long with no new answer the old planes are gone.
 STALE = 900
 # The service's own allowance, which it tells with every answer (x-ratelimit-remaining).
@@ -133,22 +142,19 @@ def read_planes(data: Any, home: tuple[float, float]) -> list[dict[str, Any]]:
     return sorted(out, key=lambda p: math.hypot(*flat(p["lat"], p["lon"], home)))
 
 
-def read_routes(data: Any) -> dict[str, dict[str, Any] | None]:
-    """Each flight's stops, from the service's answer; None for a flight it does not know."""
-    out: dict[str, dict[str, Any] | None] = {}
-    for r in data if isinstance(data, list) else []:
-        if not isinstance(r, dict) or not r.get("callsign"):
-            continue
-        stops = []
-        for s in r.get("_airports") or []:
-            lat, lon = (_number(s.get("lat")), _number(s.get("lon"))) if isinstance(s, dict) else (None, None)
-            if lat is None or lon is None:
-                stops = []
-                break
-            stops.append({"city": str(s.get("location") or s.get("name") or "").strip(), "code": s.get("iata") or s.get("icao"),
-                          "country": s.get("countryiso2"), "lat": lat, "lon": lon})
-        out[str(r["callsign"])] = {"stops": stops} if len(stops) >= 2 and all(s["city"] for s in stops) else None
-    return out
+def route_key(flight: str) -> tuple[str, str] | None:
+    """(airline, number) as the lists write them, with no zeros in front: "EZY0012" is EZY 12. None when it is no airline's."""
+    m = re.fullmatch(r"([A-Z]{3})0*([0-9][0-9A-Z]{0,3})", flight)
+    return (m[1], m[2]) if m else None
+
+
+def read_route(text: str, flight: str, airports: dict[str, list[Any]]) -> list[dict[str, Any]] | None:
+    """A flight's stops from its airline's list ("ACA117,ACA,117,ACA,CYYZ-CYVR"), or None when it is not there."""
+    m = re.search(rf"^{re.escape(flight)},[^\r\n]*,([A-Z0-9-]+)\r?$", text, re.MULTILINE)
+    codes = m[1].split("-") if m else []
+    if len(codes) < 2 or any(c not in airports for c in codes):
+        return None
+    return [{"city": a[1], "code": a[0] or c, "country": a[2], "lat": a[3], "lon": a[4]} for c in codes for a in [airports[c]]]
 
 
 def _bearing(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
@@ -199,8 +205,13 @@ class Planes:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self.planes: list[dict[str, Any]] = []
-        self.routes: dict[str, tuple[float, dict[str, Any] | None]] = {}
+        # The airlines with a list for each first digit.
+        self.split: set[str] = set()
+        # Each list: when to read it again, and its text (None: there is none).
+        self.lists: dict[str, tuple[float, str | None]] = {}
+        self.routes: dict[str, list[dict[str, Any]] | None] = {}
         self.airlines: dict[str, str] | None = None
+        self.airports: dict[str, list[Any]] = {}
         # When the planes were heard, and when the service may be asked again (time.monotonic).
         self._at: float | None = None
         self._tried: float | None = None
@@ -266,34 +277,46 @@ class Planes:
         self._at = time.monotonic()
         await self._ask_routes([p for p in self.planes if comes_over(p, home)])
 
-    async def _ask_routes(self, planes: list[dict[str, Any]]) -> None:
-        """The ways of these flights that are not known yet, all in one request."""
-        now = time.monotonic()
-        self.routes = {k: v for k, v in self.routes.items() if now < v[0]}
-        ask = {p["flight"]: p for p in planes if self._named(p) and p["flight"] not in self.routes}
-        blocked = self._blocked_until is not None and now < self._blocked_until
-        if not ask or blocked or self._left() <= 0:
-            return
-        some = dict(list(ask.items())[:100])
-        body = {"planes": [{"callsign": c, "lat": round(p["lat"], 2), "lng": round(p["lon"], 2)} for c, p in some.items()]}
-        try:
-            found = read_routes(await self._get("/api/0/routeset", body))
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Planes: no routes: %r", err)
-            # Not again at every look.
-            for c in some:
-                self.routes[c] = (now + 300, None)
-            return
-        for c in some:
-            route = found.get(c)
-            self.routes[c] = (now + (ROUTE_FOR if route else UNKNOWN_FOR), route)
+    def _list_of(self, key: tuple[str, str]) -> str:
+        """The file with this flight: one for each airline, or one for each first digit of the largest ones."""
+        return f"{key[0]}-{key[1][0]}" if key[0] in self.split else f"{key[0]}-all"
 
-    async def _get(self, path: str, body: dict[str, Any] | None = None) -> Any:
-        session = async_get_clientsession(self.hass)
+    async def _ask_routes(self, planes: list[dict[str, Any]]) -> None:
+        """The routes of these flights, from their airlines' lists. A list that is not here yet is read first."""
+        now = time.monotonic()
+        keys = {p["flight"]: key for p in planes if self._named(p) and (key := route_key(p["flight"]))}
+        # Twice: the first time shows which airlines have a list for each digit.
+        for _ in range(2):
+            due = [n for n in dict.fromkeys(map(self._list_of, keys.values())) if n not in self.lists or now >= self.lists[n][0]]
+            await asyncio.gather(*(self._read_list(n) for n in due[:LISTS_AT_ONCE]))
+        found = {}
+        for flight, key in keys.items():
+            text = self.lists.get(self._list_of(key), (0.0, None))[1]
+            found[flight] = read_route(text, "".join(key), self.airports) if text else None
+        here = {p["flight"] for p in self.planes}
+        self.routes = {f: r for f, r in self.routes.items() if f in here} | found
+        while len(self.lists) > LISTS:
+            self.lists.pop(next(iter(self.lists)))
+
+    async def _read_list(self, name: str) -> None:
+        old = self.lists.pop(name, (0.0, None))[1]
+        try:
+            async with async_get_clientsession(self.hass).get(f"{ROUTES}/{name[0]}/{name}.csv", headers=HEADERS, timeout=LIST_WAIT) as r:
+                if r.status == 404:
+                    if name.endswith("-all"):
+                        self.split.add(name[:3])
+                    self.lists[name] = (time.monotonic() + LIST_FOR, None)
+                    return
+                r.raise_for_status()
+                self.lists[name] = (time.monotonic() + LIST_FOR, await r.text(encoding="utf-8"))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Planes: no routes of %s: %r", name, err)
+            self.lists[name] = (time.monotonic() + LIST_RETRY, old)
+
+    async def _get(self, path: str) -> Any:
         self._left()
         self._used += 1
-        ask = session.post(API + path, json=body, headers=HEADERS, timeout=WAIT) if body else session.get(API + path, headers=HEADERS, timeout=WAIT)
-        async with ask as r:
+        async with async_get_clientsession(self.hass).get(API + path, headers=HEADERS, timeout=WAIT) as r:
             if r.status == 429:
                 try:
                     pause = float(r.headers.get("Retry-After") or r.headers.get("x-ratelimit-reset") or "")
@@ -323,17 +346,22 @@ class Planes:
         else:
             out["airline"] = (self.airlines or {}).get(p["flight"][:3])
             known = self.routes.get(p["flight"])
-            if known and known[1] and (way := leg(p, known[1]["stops"])):
+            if known and (way := leg(p, known)):
                 out["way"] = way
         return out
 
     async def async_names(self) -> None:
-        if self.airlines is None:
-            try:
-                self.airlines = await self.hass.async_add_executor_job(lambda: json.loads(AIRLINES_FILE.read_text(encoding="utf-8")))
-            except (OSError, ValueError) as err:
-                _LOGGER.debug("Planes: no airline names: %r", err)
-                self.airlines = {}
+        if self.airlines is not None:
+            return
+
+        def read() -> tuple[dict[str, str], dict[str, list[Any]]]:
+            return json.loads(AIRLINES_FILE.read_text(encoding="utf-8")), json.loads(AIRPORTS_FILE.read_text(encoding="utf-8"))
+
+        try:
+            self.airlines, self.airports = await self.hass.async_add_executor_job(read)
+        except (OSError, ValueError) as err:
+            _LOGGER.debug("Planes: no names: %r", err)
+            self.airlines = {}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/planes", vol.Optional("want", default="tile"): vol.In(["tile", "view"])})

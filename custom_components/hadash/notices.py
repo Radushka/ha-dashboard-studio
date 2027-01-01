@@ -22,6 +22,7 @@ learning. Each minute it looks for things worth one sentence:
 13. update: updates are waiting, by their plain names. Once a week at most.
 14. reminder: a reminder that came and nobody marked done for 30 minutes, and a to-do item with a due time that
     passed (Home Assistant's to-do lists, in the last day).
+15. brain: a thought of Studio Sense (brain.py), so the screen nearest the person says it, wherever its own tile is.
 
 Waiting for you (waiting.py): a notice that nobody walked up to is not lost. It waits in this list, every screen
 shows a soft waiting light, and "what are my notifications?" reads the list from any screen or Assist device.
@@ -64,7 +65,7 @@ _LOGGER = logging.getLogger(__name__)
 
 NOTICES = "hadash_notices"
 STORAGE_KEY = "hadash.notices"
-KINDS = ("door", "garage", "rain", "package", "done", "chirp", "power", "note", "reminder", "away", "weather", "battery", "wifi", "update")
+KINDS = ("door", "garage", "brain", "rain", "package", "done", "chirp", "power", "note", "reminder", "away", "weather", "battery", "wifi", "update")
 # The order when several fit: safety first, then what needs hands soon, then the rest.
 RANK = {k: i for i, k in enumerate(KINDS)}
 CONTEST_S = 0.6
@@ -553,6 +554,17 @@ class Notices:
             if u is not None:
                 add("update", u["key"], u["things"])
 
+        # 15. Studio Sense's own thoughts. It knows more about a door than line 1 or 2, so its line is the one that stays.
+        from .brain import BRAIN
+
+        brain = self.hass.data.get(BRAIN)
+        if brain is not None and brain.on:
+            own = [th for th in brain.thoughts if th["kind"] not in ("notice", "habit")]
+            told = {x["id"] for th in own for x in th["things"]}
+            out = [n for n in out if n["kind"] not in ("door", "garage") or not any(x["id"] in told for x in n["things"])]
+            for th in own:
+                add("brain", th["key"], th["things"], thought=th)
+
         out.sort(key=lambda n: RANK[n["kind"]])
         return out
 
@@ -685,7 +697,7 @@ class Notices:
             if notice["kind"] == "away":
                 self.away.note = None
                 continue
-            if notice["kind"] in ("weather", "update"):
+            if notice["kind"] in ("weather", "update", "brain"):
                 continue
             self._judge_later(notice)
         self._save()

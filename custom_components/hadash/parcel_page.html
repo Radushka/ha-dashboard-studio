@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Parcel</title>
+<style>
+  :root { --bg: #0e1016; --text: #f4f5f8; --dim: rgba(244,245,248,.62); --field: rgba(255,255,255,.08); --go: #ffb547; --ink: #1b1406; color-scheme: dark; }
+  @media (prefers-color-scheme: light) { :root { --bg: #f3f1ec; --text: #17181c; --dim: rgba(23,24,28,.6); --field: #fff; color-scheme: light; } }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 18px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    padding: calc(env(safe-area-inset-top, 0px) + 34px) 20px calc(env(safe-area-inset-bottom, 0px) + 30px); }
+  main { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  svg { width: 68px; height: 68px; fill: none; stroke: var(--go); stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+  h1 { margin: 0; font-size: 32px; line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; }
+  p { margin: 0; color: var(--dim); }
+  textarea { width: 100%; min-height: 132px; padding: 16px 18px; border: 0; border-radius: 20px; background: var(--field); color: inherit; font: inherit; font-size: 20px; resize: vertical; outline-offset: 3px; }
+  button { height: 58px; border: 0; border-radius: 999px; background: var(--go); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .45; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 8l8.500-4.500L20.500 8v8.500L12 21l-8.500-4.500zM3.500 8l8.500 4.500L20.500 8M12 12.500V21M7.700 5.800l8.600 4.500v3.200"/></svg>
+  <h1 id="title"></h1>
+  <p id="hint"></p>
+  <textarea id="box" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="4000"></textarea>
+  <button id="go" disabled></button>
+</main>
+<script>
+  const W = {
+    en: ["Paste the tracking number", "You can paste the whole message. The wall finds the number in it.", "Send to the wall", "It is on the wall", "Look at the wall to finish. You can close this page.", "This link has ended", "Ask the wall for a new code."],
+    fr: ["Collez le numéro de suivi", "Vous pouvez coller tout le message. L’écran y trouve le numéro.", "Envoyer à l’écran", "C’est sur l’écran", "Terminez sur l’écran mural. Vous pouvez fermer cette page.", "Ce lien est terminé", "Demandez un nouveau code à l’écran."],
+    de: ["Sendungsnummer einfügen", "Sie können die ganze Nachricht einfügen. Der Bildschirm findet die Nummer darin.", "An den Bildschirm senden", "Die Nummer ist auf dem Bildschirm", "Schließen Sie es dort ab. Diese Seite können Sie schließen.", "Dieser Link ist abgelaufen", "Holen Sie am Bildschirm einen neuen Code."],
+    es: ["Pegue el número de seguimiento", "Puede pegar todo el mensaje. La pantalla encuentra el número.", "Enviar a la pantalla", "Ya está en la pantalla", "Termine en la pantalla. Puede cerrar esta página.", "Este enlace ha terminado", "Pida un código nuevo en la pantalla."],
+    nl: ["Plak het trackingnummer", "U kunt het hele bericht plakken. Het scherm vindt het nummer erin.", "Naar het scherm sturen", "Het staat op het scherm", "Maak het daar af. U kunt deze pagina sluiten.", "Deze link is verlopen", "Vraag het scherm om een nieuwe code."],
+  };
+  const lang = (navigator.language || "en").slice(0, 2);
+  const w = W[lang] || W.en;
+  document.documentElement.lang = W[lang] ? lang : "en";
+  const $ = (id) => document.getElementById(id);
+  const say = (title, hint) => { $("title").textContent = title; $("hint").textContent = hint; };
+  const over = (title, hint) => { say(title, hint); $("box").hidden = $("go").hidden = true; };
+  say(w[0], w[1]);
+  $("go").textContent = w[2];
+  $("box").addEventListener("input", () => { $("go").disabled = $("box").value.trim().length < 6; });
+  $("go").addEventListener("click", async () => {
+    $("go").disabled = true;
+    try {
+      const r = await fetch("/api/hadash/parcel/paste", { method: "POST", headers: { "X-Hadash-Parcel": location.hash.slice(1), "Content-Type": "text/plain" }, body: $("box").value });
+      if (r.ok) over(w[3], w[4]);
+      else over(w[5], w[6]);
+    } catch { $("go").disabled = false; }
+  });
+</script>
+</body>
+</html>

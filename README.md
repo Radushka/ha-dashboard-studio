@@ -43,7 +43,7 @@ Pro adds the moments that make the wall feel alive:
 4. Intercom between rooms, talking at the front door, and hand gestures.
 5. Play on the TV, Room to room, Home replay and every learned habit.
 
-Pro is US$19 until 31 December 2026, then US$29. Every new home gets a 14-day trial of everything.
+Pro is US$29 once. Every new home gets a 14-day trial of everything.
 
 ## Private by design
 

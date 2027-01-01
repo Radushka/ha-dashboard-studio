@@ -36,6 +36,7 @@ from .door_open import async_setup as async_setup_door_open
 from .door_tv import async_setup as async_setup_door_tv
 from .studio_tv import async_setup as async_setup_studio_tv
 from .habits import async_setup as async_setup_habits
+from .brain import async_setup as async_setup_brain
 from .helper import async_setup_helper
 from .safety import async_setup as async_setup_safety
 from .sounds_seen import async_setup as async_setup_sounds_seen
@@ -59,6 +60,7 @@ from .where_is import async_setup as async_setup_where_is
 from .manual import async_setup as async_setup_manual
 from .ahead import async_setup as async_setup_ahead
 from .bins import async_setup as async_setup_bins
+from .parcels import async_setup as async_setup_parcels
 from .family_board import async_setup as async_setup_family_board
 from .voice_id import async_setup as async_setup_voice_id
 from .assistant import async_register as async_register_assistant
@@ -189,6 +191,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_family_board(hass)
     # The bins are out: one tap on the bin, and every screen stops reminding the family.
     await async_setup_bins(hass)
+    # Parcels on their way: read from the carriers and 17TRACK in Home Assistant, only while a screen asks.
+    await async_setup_parcels(hass)
     # Voice ID: the wall knows who is talking (voice_id.py); before the satellites hear anyone.
     await async_setup_voice_id(hass)
     await async_setup_phones(hass)
@@ -242,6 +246,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await async_setup_drive(hass)
     # Habits: the home learns the family's days and offers ready automations, one tap to accept (one free, Pro for all).
     await async_setup_habits(hass)
+    # Studio Sense: one mind for the house. It learns what is normal, tells what is not, asks, and does what it may.
+    # On trial (31 Dec 2026): off until it is turned on in a studio opened with ?try=brain.
+    await async_setup_brain(hass)
     # Studio Helper: set up and fix Home Assistant by asking, with a preview, a clear yes and Undo (helper.py).
     await async_setup_helper(hass)
     # Doorstep watch: our own package monitor, for cameras with an area marked in the studio. It starts once the

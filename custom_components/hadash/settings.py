@@ -362,6 +362,7 @@ SETTINGS: list[Setting] = [
     _s("＋ Add a card…", "Cards", "add new card widget", tab="screen", note="Add cards with dashboard_save_screen."),
     _s("Drive time", "Cards", "drive driving car commute traffic travel time leave by when to leave waze route road appointment work calendar place tile usual drive any time now live every day weekdays",
        tab="screen", note="Add a card of type drive with dashboard_save_screen. Its own settings: calendars, the usual drive (place, name, an optional be there by time, optional days) and the minutes to get to the car. With no be there by time, the tile shows the drive there now, at any moment."),
+    _s("Parcels", "Cards", "parcel package delivery shipment tracking number track 17track carrier post courier amazon ups fedex dhl canada post purolator box door mail gift surprise card tile", tab="screen", note="Add a card of type parcels with dashboard_save_screen. It needs 17TRACK or a carrier's integration in Home Assistant."),
     _s("Energy this week", "Cards", "energy power electricity kwh bill cost money save saving tip meter estimate guess usage consumption where it goes card tile", tab="screen"),
     _s("Remember this", "Cards", "remember scene memory snapshot save room mood moment lights colors movie night dinner reading cozy bring back voice light print card tile", tab="screen"),
     _s("Video only", "Cards", "youtube video only full whole fill card picture no title clean big", tab="screen", note="The video card's look."),

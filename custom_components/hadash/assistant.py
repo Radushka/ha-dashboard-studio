@@ -65,7 +65,7 @@ SINGLE: dict[str, tuple[str, ...]] = {
 }
 OPTIONAL_ENTITY = {"energy": ("sensor",)}
 HOUSE = ("scenes", "doors", "shades", "family", "air", "calendar", "timer", "logbook", "smart", "home", "note",
-         "photo", "webpage", "network", "custom", "lights", "energyuse", "upkeep", "intercom", "drive", "hacard", "wifi", "reach")
+         "photo", "webpage", "network", "custom", "lights", "energyuse", "upkeep", "parcels", "intercom", "drive", "hacard", "wifi", "reach")
 TYPES = {"room", *SINGLE, *OPTIONAL_ENTITY, *HOUSE}
 MENU_TYPES = {"page", "climate", "media", "weather", "status", "shades", "family", "scenes", "voice", "video", "news", "checkup", "network", "cameras", "tv", "rooms"}
 LOOKS = {
@@ -168,6 +168,8 @@ Cards about one device ("entity" is required, of the kinds given):
 - energy: home energy use; entity is an optional power sensor.
 - energyuse: energy without a meter, no entity: the week's one plain tip and where the energy goes, guessed
   from each device's on and off times.
+- parcels: parcels on their way, no entity: read from 17TRACK or the carriers' integrations in Home Assistant; a tap
+  opens the page where a number is said, typed or pasted from a phone.
 - upkeep: house care, no entity: the furnace filter by real heating hours, parts the devices report (dishwasher
   salt, vacuum filter) and batteries to change, with a Done tap.
 - drive: drive time, no entity: in the hour before, when to leave for the next calendar event with a place
@@ -2267,6 +2269,11 @@ class DashboardStudioAPI(llm.API):
 
         tools.append(ScreenTimersTool())
         prompt = f"{prompt}\n\n{TIMERS_PROMPT}"
+        # The time in another place, for everyone (world_time.py): "what is the time in Moldova?".
+        from .world_time import TimeInPlaceTool, prompt as world_time_prompt
+
+        tools.append(TimeInPlaceTool())
+        prompt = f"{prompt}\n\n{world_time_prompt(self.hass)}"
         # Spotify by voice, only where Home Assistant has Spotify (spotify.py).
         from .spotify import spotify_players
 
