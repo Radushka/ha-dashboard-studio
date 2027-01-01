@@ -12,8 +12,13 @@ and has a thought only when it can prove it:
 6. notice: what the home already noticed for the walls (notices.py): a parcel, rain, a finished washer.
 7. look: the home's own AI looked at everything together (brain_look.py; off until an administrator turns it on).
 8. habit: something the family does by hand every day, which it offers to do (habits.py).
+9. night: once, at about the time this home goes to bed, everything that is usually off, closed or locked by then.
+   One yes takes care of all of it. When nothing is left, the house is ready for the night.
+10. wish: what somebody asked it to watch, in a sentence (brain_wish.py).
+11. slow: a little worse each day, such as a freezer that gets warmer (brain_slow.py).
 
-It never guesses. No proof, no thought. And it stays calm: a light in a room where somebody moves is left alone, one
+It never guesses. No proof, no thought. Before it speaks it reads the home's own automations (brain_auto.py): what one
+of them does soon, or does when the room is empty, needs no question. And it stays calm: a light in a room where somebody moves is left alone, one
 thought leads and the others wait, and it starts at most eight new thoughts a day (safety does not count).
 
 Permission is earned, never assumed. An administrator chooses in the Studio how far it may go: only tell, ask, or act
@@ -46,7 +51,8 @@ from homeassistant.helpers.event import async_call_later, async_track_time_chang
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import brain_learn as learn
+from . import brain_learn as learn, brain_slow as slow, brain_why as why, brain_wish as wish
+from .brain_auto import Rules
 from .const import DOMAIN, PRO, STORAGE_VERSION
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,10 +66,19 @@ START_LEARN_S = 12 * 60
 START_GRACE_S = 5 * 60
 MAX_ENTITIES = 300
 CAPS = ("tell", "ask", "act")
-KINDS = ("range", "late", "against", "empty", "long", "notice", "look", "habit")
+KINDS = ("range", "against", "wish", "night", "slow", "late", "empty", "long", "notice", "look", "habit")
 RANK = {k: i for i, k in enumerate(KINDS)}
 # These never wait for a quieter day.
 SAFETY = ("range", "against")
+# Bedtime: from this long before the usual hour until this long after it. What is normal is asked of the hour after.
+BED_BEFORE, BED_AFTER, BED_LOOK = timedelta(minutes=45), timedelta(minutes=150), timedelta(minutes=75)
+BED_SHARE = 0.8
+# On or open for a shorter time than this: somebody is there.
+NIGHT_S = {"light": 30 * 60, "fan": 30 * 60, "door": 20 * 60, "garage": 10 * 60, "lock": 15 * 60}
+# A home that has its own "good night": a scene, a script or an automation.
+GOOD_NIGHT = re.compile(r"^(good ?night|bonne nuit|gute nacht|buenas noches|welterusten|goede ?nacht)", re.I)
+# An automation that takes care of it this soon.
+AUTO_SOON = timedelta(minutes=45)
 PER_DAY = 8
 UNDO_S = 30 * 60
 WATCH_FIX_S = 10 * 60
@@ -75,7 +90,10 @@ NO_TO_REST = 3
 REST_S = 30 * 86400
 LOG_MAX = 40
 RANGE_HOLD_S = 20 * 60
-AGAINST_S = 10 * 60
+# Airing a room for ten minutes in winter is a good habit, and no news.
+AGAINST_S = 15 * 60
+# So many rooms that leave their range the same way: that is the weather, or the heating.
+HOUSE_ROOMS = 3
 # "Late" looks only at these hours, and only at what has been so for a while.
 NIGHT = {"light": (23, 5), "door": (22, 5), "lock": (22, 5)}
 LATE_S = {"light": 30 * 60, "door": 20 * 60, "lock": 15 * 60}
@@ -92,8 +110,10 @@ ACTIVE = {
     "lock": frozenset({"unlocked", "unlocking", "open", "opening"}),
 }
 DOOR = {"door": "door", "opening": "door", "window": "window", "garage_door": "garage"}
+# A maker's code in a name: letters and digits in one word of four or more ("199cf2", "2C21").
+CODE = re.compile(r"\b(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{4,}\b", re.I)
 UNKNOWN = ("unavailable", "unknown")
-SKIP_ID = re.compile(r"tablet|phone|iphone|ipad|fire_hd|watch|pixel|galaxy|macbook|screen|kiosk|hadash|backlight|led_indicator|child_lock|do_not_disturb|status_light|indicator", re.I)
+SKIP_ID = re.compile(r"tablet|phone|iphone|ipad|fire_hd|watch|pixel|galaxy|macbook|screen|kiosk|hadash|backlight|led_indicator|child_lock|do_not_disturb|status_light|status_led|indicator", re.I)
 # A plug that feeds something that must stay on is never talked about.
 SKIP_SWITCH = re.compile(r"camera|enabled|siren|permit|alarm|pump|fridge|freezer|server|router|modem|network|charger|medical|heater|boiler|sump|aquarium|away|snooze|detect", re.I)
 # A phone's answer.
@@ -124,6 +144,17 @@ class Brain:
         self.kinds: dict[str, str] = {}
         self.norms: dict[str, dict[str, float]] = {}
         self.runs: dict[str, list[learn.Run]] = {}
+        self.rules = Rules(hass)
+        # When this home goes to bed, in minutes after noon.
+        self.bed = float(learn.BED_DEFAULT)
+        # The evening that was answered, and what stays as it is until the morning.
+        self.night: dict[str, Any] = {"day": "", "ids": []}
+        # What the last yes could not do: a garage that this wall does not close, a lock that gave an error.
+        self.undone: list[str] = []
+        # Bedtime, and nothing is left to do.
+        self.ready = False
+        # kind -> when somebody said "this is normal" about it.
+        self.wrong: dict[str, list[float]] = {}
         self.firsts: dict[str, float] = {}
         self.away_share: dict[str, float] = {}
         self.ranges: dict[str, dict[str, float]] = {}
@@ -154,6 +185,19 @@ class Brain:
         self._learning = False
         self._looking = False
         self._started = time.time()
+        # When somebody said "good night" (seconds).
+        self._good_night = 0.0
+        # What the family asked for in a sentence, and since when a wished reading is out.
+        self.wishes: list[dict[str, Any]] = []
+        self._wished: dict[str, float] = {}
+        # entity -> a slow change of the last weeks.
+        self.slow: dict[str, dict[str, Any]] = {}
+        # Wishes that the phones got already: a restart must not say them twice.
+        self._phoned: list[str] = []
+        # Times in a row that the phones were asked and nobody answered, and when the last one was.
+        self.unheard: list[float] = [0, 0.0]
+        # Since when nobody is home.
+        self.out_at: float | None = None
 
     # Keeping.
 
@@ -173,11 +217,21 @@ class Brain:
         self.look = d.get("look")
         self.look_at = d.get("look_at") or self.look_at
         self.told_phone = d.get("told_phone")
+        self.bed = float(d.get("bed", self.bed))
+        self.night = d.get("night") or self.night
+        self.wrong = {k: list(v) for k, v in d.get("wrong", {}).items()}
+        self.wishes = list(d.get("wishes", []))
+        self._phoned = list(d.get("phoned", []))
+        self.unheard = list(d.get("unheard") or self.unheard)
+        self.out_at = d.get("out_at")
+        # A restart is not a new start: it reads the history again in some minutes.
+        self.days = int(d.get("days", 0))
 
     def _data(self) -> dict[str, Any]:
         return {
             "on": self.on, "cap": self.cap, "ai": self.ai, "phones": self.phones, "since": self.since, "trust": self.trust, "taught": self.taught,
             "hushed": self.hushed, "log": self.log, "asked": self.asked, "look": self.look, "look_at": self.look_at, "told_phone": self.told_phone,
+            "bed": self.bed, "night": self.night, "wrong": self.wrong, "wishes": self.wishes, "phoned": self._phoned, "unheard": self.unheard, "out_at": self.out_at, "days": self.days,
         }
 
     def _save(self) -> None:
@@ -204,11 +258,32 @@ class Brain:
 
     def thing(self, entity_id: str) -> dict[str, Any]:
         s = self.hass.states.get(entity_id)
-        out: dict[str, Any] = {"id": entity_id, "name": str(s.name) if s else entity_id.split(".", 1)[-1].replace("_", " ").capitalize()}
         area = self._area(entity_id)
+        name = str(s.name) if s else entity_id.split(".", 1)[-1].replace("_", " ").capitalize()
+        out: dict[str, Any] = {"id": entity_id, "name": self._plain_name(entity_id, name, area)}
         if area:
             out["area"] = area
         return out
+
+    def _plain_name(self, entity_id: str, name: str, area: str | None) -> str:
+        """Nobody says "Alarm Panel 199cf2 Front door" or "Lock Ultra 2C21": the name without its maker's code."""
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is not None and entry.name:
+            # Somebody chose this name.
+            return name if not CODE.search(name) else " ".join(CODE.sub("", name).split()) or name
+        own = str(entry.original_name or "") if entry is not None and entry.has_entity_name else ""
+        words = name.split()
+        half = len(own.split())
+        # "Living Room Door Light Door Light": a device and its light with the same name.
+        if half and words[-half:] == words[-2 * half : -half]:
+            name = " ".join(words[:-half])
+        if not CODE.search(name):
+            return name
+        if own and not CODE.search(own) and own != name:
+            return own
+        if area and entity_id.split(".")[0] in ("lock", "binary_sensor", "cover"):
+            return area
+        return " ".join(CODE.sub("", name).split()) or name
 
     # What it watches.
 
@@ -303,8 +378,14 @@ class Brain:
                 known = self.since.get(eid)
                 if known is None or not known[0] or known[1] > spans[-1][0]:
                     self.since[eid] = [True, spans[-1][0], None, None]
+        self.bed = learn.bedtime([
+            dt_util.as_local(dt_util.utc_from_timestamp(c.at)) for eid, kind in self.kinds.items() if kind == "light"
+            for c in changes.get(eid, []) if c.state == "off" and c.by != "auto"
+        ])
         await self._learn_ranges(begin)
+        self.slow = await slow.look(self)
         self.learned_at = now
+        self._save()
         self.hushed = {k: v for k, v in self.hushed.items() if now - v < 7 * 86400}
         self._follow()
         self._save()
@@ -332,7 +413,7 @@ class Brain:
             # A unit that was changed since: its old numbers say nothing.
             if eid not in meta or str(meta[eid][1].get("unit_of_measurement") or "") != unit:
                 continue
-            rows = [(float(r["min"]), float(r["max"])) for r in got.get(eid, []) if r.get("min") is not None and r.get("max") is not None]
+            rows = [(lo, hi) for r in got.get(eid, []) if (lo := learn.number(r.get("min"))) is not None and (hi := learn.number(r.get("max"))) is not None]
             r = learn.reach(rows, widest, margin)
             if r:
                 self.ranges[eid] = r
@@ -450,9 +531,16 @@ class Brain:
     def everyone_out(self) -> float | None:
         """Since when nobody is home, or None. Someone whose place is not known counts as home."""
         people = self.hass.states.async_all("person")
-        if not people or any(p.state in ("home", *UNKNOWN) for p in people):
+        if not people or any(p.state == "home" for p in people):
+            self.out_at = None
             return None
-        return max(p.last_changed.timestamp() for p in people)
+        if any(p.state in UNKNOWN for p in people):
+            return None
+        # From work to the shop is the same time out: only somebody at home ends it. A restart does not.
+        if self.out_at is None:
+            self.out_at = max(p.last_changed.timestamp() for p in people)
+            self._save()
+        return self.out_at
 
     def _resting(self, matter: str) -> bool:
         until = self.trust.get(matter, {}).get("rest")
@@ -462,8 +550,10 @@ class Brain:
 
     @callback
     def check(self) -> None:
+        ready = self.ready
+        self.ready = False
         found = self.find(dt_util.now()) if self.on else []
-        if found != self.thoughts:
+        if found != self.thoughts or ready != self.ready:
             self._gone(found)
             self.thoughts = found
             self._tell()
@@ -487,27 +577,69 @@ class Brain:
             return s.state not in ACTIVE[self.kinds[eid]]
         return eid not in self._out
 
+    def waking(self, t: float | None = None) -> bool:
+        """Devices come back one by one, and what is normal is not read yet."""
+        return (t or time.time()) - self._started < START_GRACE_S
+
     def find(self, now: datetime) -> list[dict[str, Any]]:
         """Every thought that has its proof now, the most useful first."""
         t = now.timestamp()
+        # Also when it says nothing: who came home in the meantime ends the time out.
+        self.everyone_out()
         # Right after a start, devices come back one by one: nothing is said yet.
-        if t - self._started < START_GRACE_S or self.guests():
+        if self.waking(t) or self.guests():
             return []
-        out: list[dict[str, Any]] = [*self._ranges(now), *self._against(now)]
+        wished = wish.true_now(self, now)
+        out: list[dict[str, Any]] = [*wished, *self._ranges(now), *self._against(now), *slow.thoughts(self)]
         if self.days >= NEED_DAYS:
-            taken: set[str] = set()
-            for thought in [*self._empty(now), *self._late(now), *self._long(now)]:
+            # What was left as it is at bedtime is not asked again one by one.
+            answered = self.night["day"] == self._evening(now)
+            taken: set[str] = set(self.night["ids"]) if answered else set()
+            taken |= {x["id"] for th in wished for x in th["things"]}
+            for thought in [*self._empty(now), *self._night(now), *self._late(now), *self._long(now)]:
+                # Bedtime had its answer: a light is no second question, only a door or a lock is.
+                if answered and thought["kind"] == "late" and thought.get("what") in ("light", "fan", "switch"):
+                    continue
                 # One thing, one thought: the stronger one said it already.
                 thought["things"] = [x for x in thought["things"] if x["id"] not in taken]
                 if thought["things"]:
                     taken |= {x["id"] for x in thought["things"]}
                     out.append(thought)
+        out = self._one_question(self._without(out, wish.never(self)), now)
         said = {x["id"] for th in out for x in th["things"]}
         out += self._others(said)
         out = [th for th in out if th["key"] not in self.hushed and not self._resting(th["matter"])]
         out.sort(key=lambda th: (RANK[th["kind"]] if th["kind"] != "late" or th["things"][0]["id"].startswith("lock.") else RANK["long"], -float(th.get("over") or 0)))
         out = self._budget(out, now)
         return [self._dress(th) for th in out]
+
+    def _one_question(self, found: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+        """Bedtime has one question: what somebody asked to hear in the evening is a part of it, and its answer counts for it."""
+        evening = [th for th in found if th["kind"] == "wish" and th.get("at") is not None]
+        if self.night["day"] == self._evening(now):
+            left = set(self.night["ids"])
+            return [th for th in found if th not in evening or not {x["id"] for x in th["things"]} <= left]
+        night = next((th for th in found if th["kind"] == "night" and th["key"] not in self.hushed), None)
+        if night is None or not evening:
+            return found
+        have = {x["id"] for x in night["things"]}
+        for th in evening:
+            night["things"] += [x for x in th["things"] if x["id"] not in have]
+            have |= {x["id"] for x in th["things"]}
+        order = ("lock", "garage", "door", "window", "light", "fan")
+        night["things"].sort(key=lambda x: order.index(x["w"]))
+        if any(x["w"] in ("light", "fan", "lock") for x in night["things"]):
+            night["action"] = "night"
+        return [th for th in found if th not in evening]
+
+    def _without(self, found: list[dict[str, Any]], never: set[str]) -> list[dict[str, Any]]:
+        """"Never ask about the hallway light." Said about a thing, so the rest of a thought stays."""
+        if not never:
+            return found
+        for th in found:
+            if th["kind"] != "wish":
+                th["things"] = [x for x in th["things"] if x["id"] not in never]
+        return [th for th in found if th["things"]]
 
     def _budget(self, found: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
         day = now.date().isoformat()
@@ -516,7 +648,7 @@ class Brain:
         keys: list[str] = self.asked["keys"]
         out = []
         for th in found:
-            free = th["kind"] in SAFETY or th["kind"] == "notice" or th["key"] in keys
+            free = th["kind"] in SAFETY or th["kind"] in ("notice", "night", "wish") or th["key"] in keys
             if not free:
                 if len(keys) >= PER_DAY:
                     continue
@@ -538,7 +670,7 @@ class Brain:
 
     def _safe_alone(self, th: dict[str, Any]) -> bool:
         """Lights and fans only, and only where a sensor can tell that nobody is in the room (or nobody is home)."""
-        return all(x["id"].split(".")[0] in ("light", "fan") and (th["kind"] == "empty" or self._eyes(x["id"])) for x in th["things"])
+        return all(x["id"].split(".")[0] in ("light", "fan") and (not th.get("busy") if th["kind"] == "empty" else self._eyes(x["id"])) for x in th["things"])
 
     def _eyes(self, entity_id: str) -> bool:
         area = self._area_id(entity_id)
@@ -576,15 +708,124 @@ class Brain:
     def _in_use(self, eid: str, kind: str) -> bool:
         return kind in ("light", "fan", "switch") and (area := self._area_id(eid)) is not None and self._moved(area, IN_USE_S)
 
+    def _covered(self, eid: str, kind: str, now: datetime, within: timedelta = AUTO_SOON) -> bool:
+        """An automation looks after this already."""
+        return kind in ("light", "fan", "switch") and (self.rules.soon(eid, "off", now, within) or self.rules.when_empty(eid))
+
+    def _evening(self, now: datetime) -> str:
+        """The day this night belongs to: 1 AM is still last night."""
+        return (now - timedelta(hours=12)).date().isoformat()
+
+    def _bed_at(self, now: datetime) -> datetime:
+        noon = (now - timedelta(hours=12)).replace(hour=12, minute=0, second=0, microsecond=0)
+        return noon + timedelta(minutes=self.bed)
+
+    def _said(self, now: datetime) -> bool:
+        return 0 <= now.timestamp() - self._good_night < BED_AFTER.total_seconds()
+
+    def _left_alone(self, eid: str, t: float) -> bool:
+        """"Leave it", said about this thing earlier in the evening."""
+        keys = (f"late:{eid}:", f"long:{eid}:", *((f"late:area:{a}:", f"long:area:{a}:") if (a := self._area_id(eid)) else ()))
+        return any(k.startswith(keys) and t - at < 8 * 3600 for k, at in self.hushed.items())
+
+    def _night_things(self, now: datetime, fresh: bool = False) -> list[tuple[str, str, float]]:
+        """What is off, closed or locked at this time on most nights, and is not. The doors first.
+
+        After "good night" it is what is off an hour after bedtime. Without it, a light that people still sit under on
+        other nights is no question: that would be one every evening."""
+        said = self._said(now)
+        at = max(now, self._bed_at(now)) + BED_LOOK if said or fresh else now
+        out = []
+        for eid, kind, since in self._active():
+            if kind not in ("light", "fan", "door", "garage", "lock") or now.timestamp() - since < self.taught.get(eid, 0):
+                continue
+            # Only just turned on or opened: somebody is busy there.
+            if not fresh and not said and now.timestamp() - since < NIGHT_S[kind]:
+                continue
+            # A light is a question from bedtime on. A door or a lock may come a little earlier.
+            if not fresh and not said and kind in ("light", "fan") and now < self._bed_at(now):
+                continue
+            if not fresh and self._left_alone(eid, now.timestamp()):
+                continue
+            # It may turn this one off by itself, and does.
+            if not fresh and kind in ("light", "fan") and self._may_late(eid):
+                continue
+            # A light of a room where somebody is: that person turns it off.
+            if (not fresh and self._in_use(eid, kind)) or self._covered(eid, kind, now, at - now):
+                continue
+            seen = learn.off_share(self.runs.get(eid, []), self.firsts.get(eid, now.timestamp()), at, DAYS)
+            if seen is not None and seen["seen"] / seen["of"] >= BED_SHARE:
+                out.append((eid, kind, since))
+        order = ("lock", "garage", "door", "light", "fan")
+        return sorted(out, key=lambda x: (order.index(x[1]), x[2]))
+
+    def _may_late(self, eid: str) -> bool:
+        area = self._area_id(eid)
+        return self.cap == "act" and self.pro() and any(self.trust.get(f"late:{m}", {}).get("do") for m in (eid, f"area:{area}"))
+
+    def _open_doors(self) -> list[tuple[str, str]]:
+        """Locks and garages that are not closed, or that do not say: also the usual ones. A door may be the bathroom's."""
+        out = []
+        for eid, kind in self.kinds.items():
+            s = self.hass.states.get(eid)
+            if kind in ("lock", "garage") and s is not None and (s.state in ACTIVE[kind] or (kind == "lock" and s.state in (*UNKNOWN, "jammed"))):
+                out.append((eid, kind))
+        return sorted(out, key=lambda x: x[1] != "lock")
+
+    def _is_ready(self, now: datetime) -> bool:
+        """"The house is ready for the night" is a promise: nothing to ask, and every lock and garage is closed."""
+        return bool(self.learned_at) and not self._night_things(now, fresh=True) and not self._open_doors()
+
+    def _night(self, now: datetime) -> list[dict[str, Any]]:
+        bed = self._bed_at(now)
+        if self.night["day"] == self._evening(now):
+            self.ready = self._is_ready(now) and now < bed + BED_AFTER
+            return []
+        # "Good night" said out loud makes it bedtime, whatever the clock says.
+        # Without an answer it stays one question until the morning, and does not fall apart into many.
+        morning = (bed + timedelta(hours=12)).replace(hour=5, minute=0) if bed.hour >= 12 else bed.replace(hour=5, minute=0)
+        if not (bed - BED_BEFORE <= now < max(morning, bed + BED_AFTER)) and not self._said(now):
+            return []
+        if self.everyone_out() is not None:
+            return []
+        found = self._night_things(now)
+        if not found:
+            self.ready = self._is_ready(now) and now < bed + BED_AFTER
+            return []
+        things = [e for e, _k, _s in found]
+        th = self._thought("night", "house", self._evening(now), things, since=min(s for _e, _k, s in found), said=self._said(now),
+                           action="night" if any(k in ("light", "fan", "lock") for _e, k, _s in found) else None)
+        for x, (_e, kind, _s) in zip(th["things"], found):
+            x["w"] = kind
+        return [th]
+
+    def good_night(self) -> dict[str, Any] | None:
+        """Somebody says good night: the question, now. None when the house is ready."""
+        now = dt_util.now()
+        self._good_night = now.timestamp()
+        if self.night["day"] == self._evening(now):
+            self.night = {"day": "", "ids": []}
+        self.hushed.pop(f"night:house:{self._evening(now)}", None)
+        self.check()
+        mine = [th for th in self.thoughts if th["kind"] == "night" or (th["kind"] == "wish" and th.get("at") is not None)]
+        return min(mine, key=lambda th: th["kind"] != "night", default=None)
+
+    def good_night_answer(self) -> dict[str, Any]:
+        """The question; or what is open as on other nights; or "ready", only when that is true now."""
+        th = self.good_night()
+        ids = [e for e, _k in self._open_doors() if (s := self.hass.states.get(e)) is not None and s.state not in UNKNOWN]
+        return {"ok": True, "thought": th, "ready": th is None and self._is_ready(dt_util.now()), "open": [] if th else self.left(ids)}
+
     def _long(self, now: datetime) -> list[dict[str, Any]]:
         t = now.timestamp()
+        strict = learn.strictness(self.wrong.get("long", []), t)
         found = []
         for eid, kind, since in self._active():
             norm = self.norms.get(eid)
             if norm is None:
                 continue
-            most = learn.limit(norm, FLOOR_S[kind], self.taught.get(eid, 0))
-            if t - since < most or self._in_use(eid, kind):
+            most = max(learn.limit(norm, FLOOR_S[kind]) * strict, self.taught.get(eid, 0))
+            if t - since < most or self._in_use(eid, kind) or self._covered(eid, kind, now):
                 continue
             found.append((eid, kind, {"since": since, "usual": round(norm["usual"]), "longest": round(norm["longest"]), "over": (t - since) / most}))
         # Longer than anything in three weeks, or it is not worth a word.
@@ -593,13 +834,15 @@ class Brain:
 
     def _late(self, now: datetime) -> list[dict[str, Any]]:
         t = now.timestamp()
+        strict = learn.strictness(self.wrong.get("late", []), t)
         found = []
         for eid, kind, since in self._active():
             hours = "light" if kind in ("light", "fan", "switch") else "door" if kind in ("door", "garage") else kind
             if hours not in NIGHT or not in_hours(now, NIGHT[hours]) or t - since < LATE_S[hours] or self._in_use(eid, kind):
                 continue
             seen = learn.nights(self.runs.get(eid, []), self.firsts.get(eid, t), now, DAYS)
-            if seen is not None:
+            # After a few wrong questions only a night without a single exception counts.
+            if seen is not None and seen["seen"] / seen["of"] >= min(1, 0.9 + (strict - 1) / 3) and not self._covered(eid, kind, now):
                 found.append((eid, kind, {"since": since, "nights": seen, "over": seen["seen"] / seen["of"]}))
         return self._together(found, "late")
 
@@ -617,8 +860,11 @@ class Brain:
         on = [(e, s) for e, k, s in self._active() if k in ("light", "fan") and self.away_share.get(e, 0) < 0.3]
         if not on:
             return []
-        on.sort(key=lambda x: x[1])
-        return [self._thought("empty", "house", out_since, [e for e, _s in on], since=on[0][1], out=out_since, action="off", what="light")]
+        # What came on after they left is a timer, or somebody without a phone: it is not "left on".
+        left = sorted((x for x in on if x[1] <= out_since + 120), key=lambda x: x[1])
+        if not left:
+            return []
+        return [self._thought("empty", "house", out_since, [e for e, _s in left], since=left[0][1], out=out_since, action="off", what="light", busy=len(left) < len(on))]
 
     def _moved_inside(self, within: float) -> bool:
         now = time.time()
@@ -634,40 +880,39 @@ class Brain:
         t = now.timestamp()
         climates = self.hass.states.async_all("climate")
         outside = self._outside()
-        open_now = [(e, s) for e, k, s in self._active() if k in ("window", "door") and t - s >= AGAINST_S]
+        # A bathroom door lets no cold in.
+        open_now = [
+            (e, s) for e, k, s in self._active()
+            if t - s >= AGAINST_S and (k == "window" or (k == "door" and why.OUT_DOOR.search(f"{e} {st.name if (st := self.hass.states.get(e)) else ''}")))
+        ]
         out = []
         for c in climates:
             doing = c.attributes.get("hvac_action")
-            want = c.attributes.get("temperature") or c.attributes.get("current_temperature")
+            inside = learn.number(c.attributes.get("current_temperature"))
+            want = learn.number(c.attributes.get("temperature")) or inside
             if doing not in ("heating", "cooling") or want is None or outside is None:
                 continue
             f = 1.8 if self.hass.config.units.temperature_unit == "°F" else 1.0
-            if (float(want) - outside if doing == "heating" else outside - float(want)) < (5 * f if doing == "heating" else 2 * f):
+            if (want - outside if doing == "heating" else outside - want) < (5 * f if doing == "heating" else 2 * f):
                 continue
             area = self._area_id(c.entity_id)
             # One thermostat heats the whole house; with several, each answers for its own room.
             mine = [(e, s) for e, s in open_now if len(climates) == 1 or (area and self._area_id(e) == area)]
             if mine:
                 mine.sort(key=lambda x: x[1])
-                out.append(self._thought("against", c.entity_id, mine[0][1], [e for e, _s in mine], since=mine[0][1], doing=doing, outside=round(outside), inside=c.attributes.get("current_temperature")))
+                out.append(self._thought("against", c.entity_id, mine[0][1], [e for e, _s in mine], since=mine[0][1], doing=doing, outside=round(outside), inside=inside))
         return out
 
     def _outside(self) -> float | None:
         s = next(iter(self.hass.states.async_all("weather")), None)
-        try:
-            return float(s.attributes["temperature"]) if s else None
-        except (KeyError, TypeError, ValueError):
-            return None
+        return learn.number(s.attributes.get("temperature")) if s else None
 
     def _ranges(self, now: datetime) -> list[dict[str, Any]]:
         t = now.timestamp()
         out = []
         for eid, r in self.ranges.items():
             s = self.hass.states.get(eid)
-            try:
-                value = float(s.state) if s else None
-            except ValueError:
-                value = None
+            value = learn.number(s.state) if s else None
             taught = self.taught.get(eid, 0)
             if value is None or r["under"] - taught <= value <= r["over"] + taught:
                 self._out.pop(eid, None)
@@ -679,6 +924,25 @@ class Brain:
             # The room it is in says nothing about how long this has been so, so the key is the day.
             out.append(self._thought("range", eid, f"{now.date()}:{'up' if high else 'down'}", [eid], value=round(value, 1), low=round(r["low"], 1), high=round(r["high"], 1),
                                      unit=s.attributes.get("unit_of_measurement"), measure=s.attributes.get("device_class"), up=high, since=since))
+        return self._whole_house(out, now)
+
+    def _whole_house(self, found: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+        """A warm spell makes every room warm and a dry week makes every room dry: no news. Every room that gets cold is
+        one: the heating may have stopped. A fridge always speaks for itself."""
+        out = []
+        groups: dict[tuple[str, bool], list[dict[str, Any]]] = {}
+        for th in found:
+            x = th["things"][0]
+            if slow.COLD.search(f"{x['id']} {x['name']}"):
+                out.append(th)
+            else:
+                groups.setdefault((str(th["measure"]), th["up"]), []).append(th)
+        for (measure, up), ths in groups.items():
+            if len({th["things"][0].get("area") for th in ths}) < HOUSE_ROOMS:
+                out += ths
+            elif measure == "temperature" and not up:
+                low = min(ths, key=lambda th: th["value"] - th["low"])
+                out.append({**low, "key": f"range:house:{now.date()}:down", "matter": "range:house", "house": True, "since": min(th["since"] for th in ths)})
         return out
 
     def _others(self, said: set[str]) -> list[dict[str, Any]]:
@@ -720,6 +984,7 @@ class Brain:
             "ai": self.ai,
             "ai_name": ai_name(self.hass),
             "phones": self.phones,
+            "phones_rest": self.phones and self._phones_rest(),
             "pro": self.pro(),
             "guests": self.guests(),
             "days": self.days,
@@ -727,10 +992,12 @@ class Brain:
             "knows": len(self.norms) + len(self.ranges),
             "learned_at": self.learned_at,
             "thoughts": self.thoughts,
+            "ready": self.ready,
             "offer": self.offer,
-            "last": {k: v for k, v in last.items() if not k.startswith("_")} if last else None,
+            "last": {**{k: v for k, v in last.items() if not k.startswith("_")}, "left": self.left(self._not_done(last))} if last else None,
             "today": [{k: v for k, v in e.items() if k != "key"} for e in self.log if e["at"] >= today],
             "allowed": [{"matter": m, "things": x.get("things", []), "at": x.get("do_at")} for m, x in self.trust.items() if x.get("do")],
+            "wishes": [wish.shown(self, w) for w in self.wishes],
             "quiet": [{"matter": m, "things": x.get("things", [])} for m, x in self.trust.items() if self._resting(m)],
         }
 
@@ -763,6 +1030,10 @@ class Brain:
 
             self.hass.data[NOTICES].read([th["notice"]["key"]])
             self.hushed[key] = time.time()
+        elif th["kind"] == "wish" and reply == "normal":
+            # "Stop telling me": the wish ends.
+            self.unwish(th["wish"])
+            self._write("normal", th)
         elif th["kind"] == "habit":
             from .habits import HABITS
 
@@ -777,19 +1048,27 @@ class Brain:
             if not th.get("action"):
                 return False
             await self.act(th, alone=False)
-            rec = self._remember(th) if th["kind"] != "look" else {"yes": 0}
+            if th["kind"] == "night":
+                # A lock that did not lock may still be said later.
+                self.night = {"day": self._evening(dt_util.now()), "ids": [x["id"] for x in th["things"] if x["w"] in ("light", "fan")]}
+            rec = self._remember(th) if th["kind"] not in ("look", "wish") else {"yes": 0}
             rec.update(yes=rec.get("yes", 0) + 1, no=0)
             if rec["yes"] >= YES_FOR_TRUST and self._can_earn(th) and not rec.get("asked_do"):
                 self.offer = {"matter": th["matter"], "kind": th["kind"], "things": th["things"], "yes": rec["yes"]}
         else:
             self.hushed[key] = time.time()
+            if th["kind"] == "night":
+                self.night = {"day": self._evening(dt_util.now()), "ids": [x["id"] for x in th["things"]]}
             if th["kind"] == "look":
+                self._write(reply, th)
+            elif th["kind"] == "wish":
                 self._write(reply, th)
             elif reply != "ok":
                 rec = self._remember(th)
                 rec.update(yes=0, no=rec.get("no", 0) + 1)
                 if reply == "normal":
                     self._teach(th, rec)
+                    self.wrong[th["kind"]] = [*self.wrong.get(th["kind"], []), time.time()][-5:]
                 elif rec["no"] >= NO_TO_REST:
                     rec.update(rest=time.time() + REST_S, no=0)
                 self._write(reply, th)
@@ -814,6 +1093,19 @@ class Brain:
         else:
             rec["rest"] = time.time() + REST_S
 
+    def teach(self, ask: dict[str, Any]) -> dict[str, Any] | None:
+        got = wish.teach(self, ask)
+        if got:
+            self._save()
+            self.check()
+            self._tell()
+        return got
+
+    def unwish(self, wid: str) -> None:
+        self.wishes = [w for w in self.wishes if w["id"] != wid]
+        self._wished.pop(wid, None)
+        self._save()
+
     def allow(self, matter: str, yes: bool) -> None:
         """The answer to "may I do this by myself from now on?", or the Studio takes a permission back."""
         rec = self.trust.setdefault(matter, {"yes": 0, "no": 0})
@@ -831,34 +1123,55 @@ class Brain:
     # Doing.
 
     async def act(self, th: dict[str, Any], alone: bool) -> None:
-        service = {"off": "turn_off", "lock": "lock"}[th["action"]]
         before: dict[str, dict[str, Any]] = {}
         by_domain: dict[str, list[str]] = {}
         for x in th["things"]:
             s = self.hass.states.get(x["id"])
-            if s is None or s.state in UNKNOWN or s.state in ("off", "locked"):
+            if s is None or s.state in UNKNOWN or s.state in ("off", "locked") or s.domain not in ("light", "fan", "switch", "lock"):
                 continue
             before[x["id"]] = {"state": s.state, "brightness": s.attributes.get("brightness")}
             by_domain.setdefault(s.domain, []).append(x["id"])
+        # A thing that says "on" a few seconds longer is not a failure, so only what nobody tried or what gave an error counts.
+        self.undone = [x["id"] for x in th["things"] if self.kinds.get(x["id"]) in ("door", "garage", "window")]
         ctx = Context()
         self._ours.add(ctx.id)
         for domain, ids in by_domain.items():
             data: dict[str, Any] = {"entity_id": ids}
+            service = "lock" if domain == "lock" else "turn_off"
             if domain == "light":
                 data["transition"] = 3
             try:
                 await self.hass.services.async_call(domain, service, data, blocking=True, context=ctx)
             except Exception as err:  # noqa: BLE001 - one device that fails must not stop the others
                 _LOGGER.warning("Studio Sense: %s.%s failed: %s", domain, service, err)
+                # One that did not work is not "done", and it is said.
+                failed = [x for x in ids if self._left(x)]
+                self.undone += failed
+                for x in failed:
+                    before.pop(x)
         self.hushed[th["key"]] = time.time()
         if not before:
             return
         self.last = {"at": time.time(), "alone": alone, "action": th["action"], "kind": th["kind"], "matter": th["matter"], "things": [x for x in th["things"] if x["id"] in before], "_before": before}
         # What a hand may put back: never a lock. Unlocking is not for this wall.
-        self.last["undo"] = th["action"] == "off"
+        self.last["undo"] = any(not e.startswith("lock.") for e in before)
         self._write("did" if alone else "yes", th, action=th["action"])
         if alone:
             self._watch_fix(dict(self.last))
+
+    def _left(self, eid: str) -> bool:
+        """Still on, open or unlocked. A lock that is turning now is not left."""
+        s = self.hass.states.get(eid)
+        return s is not None and (s.state in UNKNOWN or s.state in ACTIVE[self.kinds.get(eid, "light")])
+
+    def _not_done(self, last: dict[str, Any]) -> list[str]:
+        """Also a lock that took the command and is still unlocked a minute later."""
+        slow_locks = [e for e in last["_before"] if e.startswith("lock.")] if time.time() - last["at"] > 60 else []
+        return list(dict.fromkeys([*slow_locks, *self.undone]))
+
+    def left(self, ids: list[str]) -> list[dict[str, Any]]:
+        """What is still not done after a yes: a garage that this wall does not close, a lock that did not turn."""
+        return [{**self.thing(e), "w": "light" if self.kinds.get(e) == "switch" else self.kinds.get(e, "light")} for e in ids if self._left(e)]
 
     async def undo(self) -> bool:
         last = self.last
@@ -868,6 +1181,8 @@ class Brain:
         ctx = Context()
         self._ours.add(ctx.id)
         for eid, was in last["_before"].items():
+            if eid.startswith("lock."):
+                continue
             data: dict[str, Any] = {"entity_id": eid}
             if eid.startswith("light.") and was.get("brightness"):
                 data["brightness"] = was["brightness"]
@@ -929,14 +1244,24 @@ class Brain:
                 self._tell()
         empty = next((th for th in self.thoughts if th["kind"] == "empty" and th["action"]), None)
         # Once for each time out. A restart is not a new time out: only somebody at home starts the count again.
-        if empty and self.phones and not self.told_phone:
+        if empty and self.phones and not self.told_phone and not self._phones_rest():
             self.told_phone = empty["key"]
             self._save()
             await self._ask_phones(empty)
         elif self.told_phone and any(p.state == "home" for p in self.hass.states.async_all("person")):
+            if self.told_phone not in self.hushed:
+                self.unheard = [self.unheard[0] + 1, time.time()]
             self.told_phone = None
             self._save()
             await self._clear_phones()
+        # "Tell me if a window is open when nobody is home": no wall can say it, so the phones do.
+        for th in self.thoughts if self.phones else []:
+            if th["kind"] == "wish" and th.get("away") and th["key"] not in self._phoned:
+                from .waiting_words import say
+
+                self._phoned = [*self._phoned, th["key"]][-20:]
+                self._save()
+                await self._notify({"message": say({"kind": "brain", "thought": th, "things": th["things"]}, self.hass.config.language or "en"), "data": {"tag": f"{TAG}_wish"}})
         if self.ai and self.pro() and not self._looking:
             from .brain_look import look_if_due
 
@@ -964,6 +1289,12 @@ class Brain:
             names = f"{names} {more.format(n=len(th['things']) - 3)}"
         await self._notify({"title": title, "message": ask.format(names=names), "data": {"tag": TAG, "actions": [{"action": P_YES, "title": yes}, {"action": P_NO, "title": no}]}})
 
+    def _phones_rest(self) -> bool:
+        """Three questions in a row without an answer are an answer: the phones are left alone for a month."""
+        if time.time() - self.unheard[1] > REST_S:
+            self.unheard = [0, 0.0]
+        return self.unheard[0] >= NO_TO_REST
+
     async def _clear_phones(self) -> None:
         await self._notify({"message": "clear_notification", "data": {"tag": TAG}})
 
@@ -975,6 +1306,8 @@ class Brain:
         if user is None or not user.is_admin:
             _LOGGER.warning("Studio Sense: a phone that is not an administrator's answered; ignored")
             return
+        self.unheard = [0, 0.0]
+        self._save()
         await self._clear_phones()
         # Somebody came home in the meantime: the wall can ask now, and nothing is turned off around them.
         self.check()
@@ -989,6 +1322,8 @@ class Brain:
         for k in ("on", "cap", "ai", "phones"):
             if k in change:
                 setattr(self, k, change[k])
+        if change.get("phones"):
+            self.unheard = [0, 0.0]
         if self.cap != "act":
             self.offer = None
         if not self.ai:
@@ -998,13 +1333,15 @@ class Brain:
             self._tell()
             await self.learn()
         elif not self.on:
+            self.out_at = None
             self._follow()
         self.check()
         self._tell()
 
     def forget(self) -> None:
-        """Forget every answer. What is normal is read from the history again anyway."""
-        self.trust, self.taught, self.hushed, self.log = {}, {}, {}, []
+        """Forget every answer. What is normal is read from the history again anyway; what it was taught has its own list."""
+        self.trust, self.taught, self.hushed, self.wrong, self.log = {}, {}, {}, {}, []
+        self.night = {"day": "", "ids": []}
         self.offer = self.last = self.look = None
         self._save()
         self.check()
@@ -1019,7 +1356,7 @@ async def async_setup(hass: HomeAssistant) -> None:
     await brain.async_load()
     hass.data[BRAIN] = brain
     brain.start()
-    for command in (ws_subscribe, ws_answer, ws_allow, ws_undo, ws_set, ws_forget):
+    for command in (ws_subscribe, ws_answer, ws_allow, ws_undo, ws_set, ws_forget, ws_why, ws_good_night, ws_teach, ws_unwish):
         websocket_api.async_register_command(hass, command)
 
 
@@ -1053,7 +1390,10 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 @websocket_api.websocket_command({vol.Required("type"): "hadash/brain/answer", vol.Required("key"): KEY, vol.Required("reply"): vol.In(("yes", "leave", "normal", "ok"))})
 @websocket_api.async_response
 async def ws_answer(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    connection.send_result(msg["id"], {"ok": await hass.data[BRAIN].answer(msg["key"], msg["reply"])})
+    brain: Brain = hass.data[BRAIN]
+    brain.undone = []
+    ok = await brain.answer(msg["key"], msg["reply"])
+    connection.send_result(msg["id"], {"ok": ok, "left": brain.left(brain.undone)})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/brain/allow", vol.Required("matter"): KEY, vol.Required("yes"): bool})
@@ -1084,4 +1424,46 @@ async def ws_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 @callback
 def ws_forget(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     hass.data[BRAIN].forget()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hadash/brain/why", vol.Optional("room", default=""): vol.All(str, vol.Length(max=120)), vol.Optional("area"): vol.Any(None, str), vol.Required("measure"): vol.In(("temperature", "humidity"))}
+)
+@websocket_api.async_response
+async def ws_why(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """"Why is the bedroom cold?" What the room's reading did, and what in the house explains it. ok false: no such room."""
+    from .brain_why import why_room
+
+    brain: Brain = hass.data[BRAIN]
+    got = await why_room(brain, msg["room"], msg.get("area"), msg["measure"]) if brain.on else None
+    connection.send_result(msg["id"], {"ok": got is not None, **(got or {})})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/brain/good_night"})
+@callback
+def ws_good_night(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    brain: Brain = hass.data[BRAIN]
+    # A home with its own good night keeps it: the words go on to that.
+    mine = any(GOOD_NIGHT.search(str(s.name)) for s in hass.states.async_all(("scene", "script", "automation")))
+    on = brain.on and brain.days >= NEED_DAYS and not brain.guests() and not mine and not brain.waking() and bool(brain.learned_at)
+    connection.send_result(msg["id"], brain.good_night_answer() if on else {"ok": False, "thought": None})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/brain/teach", vol.Required("wish"): wish.WISH})
+@callback
+def ws_teach(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """A sentence of the family. ok false: the brain is off. wish null: nothing here fits these words."""
+    brain: Brain = hass.data[BRAIN]
+    on = brain.on and not brain.guests()
+    connection.send_result(msg["id"], {"ok": on, "wish": brain.teach(msg["wish"]) if on else None})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hadash/brain/unwish", vol.Required("wish"): vol.All(str, vol.Length(min=1, max=40))})
+@callback
+def ws_unwish(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    brain: Brain = hass.data[BRAIN]
+    brain.unwish(msg["wish"])
+    brain.check()
+    brain._tell()
     connection.send_result(msg["id"])

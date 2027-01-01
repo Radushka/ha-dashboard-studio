@@ -42,6 +42,11 @@ W: dict[str, dict[str, str]] = {
     "b_long": {"en": "{name} has been on or open for {time}, longer than usual.", "fr": "{name} est allumé ou ouvert depuis {time}, plus longtemps que d'habitude.", "de": "{name} ist seit {time} an oder offen, länger als sonst.", "es": "{name} lleva {time} encendido o abierto, más de lo normal.", "nl": "{name} is al {time} aan of open, langer dan normaal."},
     "b_late": {"en": "{name} is usually off or closed by now.", "fr": "D'habitude, {name} est déjà éteint ou fermé à cette heure.", "de": "{name} ist um diese Zeit sonst schon aus oder zu.", "es": "A esta hora {name} suele estar apagado o cerrado.", "nl": "{name} is op dit tijdstip meestal al uit of dicht."},
     "b_empty": {"en": "Nobody is home, and {name} is on.", "fr": "Il n'y a personne à la maison, et {name} est allumé.", "de": "Niemand ist zu Hause, und {name} ist an.", "es": "No hay nadie en casa, y {name} está encendido.", "nl": "Er is niemand thuis, en {name} is aan."},
+    "b_night": {"en": "Before you sleep: {name}.", "fr": "Avant de dormir : {name}.", "de": "Vor dem Schlafen: {name}.", "es": "Antes de dormir: {name}.", "nl": "Voor het slapen: {name}."},
+    "b_wish": {"en": "You asked me to tell you about {name}.", "fr": "Vous m'avez demandé de vous prévenir pour {name}.", "de": "Du wolltest Bescheid wissen: {name}.", "es": "Me pediste que te avisara sobre {name}.", "nl": "Je vroeg mij om iets te zeggen over {name}."},
+    "b_warmer": {"en": "{name} is slowly getting warmer. It is at {n} degrees now.", "fr": "{name} se réchauffe peu à peu. C'est à {n} degrés maintenant.", "de": "{name} wird langsam wärmer. Jetzt sind es {n} Grad.", "es": "{name} se calienta poco a poco. Ahora está a {n} grados.", "nl": "{name} wordt langzaam warmer. Het is nu {n} graden."},
+    "b_damp": {"en": "{name} is slowly rising. It is at {n} percent now.", "fr": "{name} monte peu à peu. C'est à {n} pour cent maintenant.", "de": "{name} steigt langsam. Jetzt sind es {n} Prozent.", "es": "{name} sube poco a poco. Ahora está al {n} por ciento.", "nl": "{name} stijgt langzaam. Het is nu {n} procent."},
+    "b_power": {"en": "{name} uses more power than before.", "fr": "{name} consomme plus qu'avant.", "de": "{name} braucht mehr Strom als vorher.", "es": "{name} gasta más electricidad que antes.", "nl": "{name} verbruikt meer stroom dan eerst."},
     "b_heating": {"en": "The heating is running, and {name} is open.", "fr": "Le chauffage tourne, et {name} est ouvert.", "de": "Die Heizung läuft, und {name} ist offen.", "es": "La calefacción está en marcha, y {name} está abierto.", "nl": "De verwarming staat aan, en {name} is open."},
     "b_cooling": {"en": "The cooling is running, and {name} is open.", "fr": "La climatisation tourne, et {name} est ouvert.", "de": "Die Klimaanlage läuft, und {name} ist offen.", "es": "El aire acondicionado está en marcha, y {name} está abierto.", "nl": "De airco staat aan, en {name} is open."},
     "b_range": {"en": "{name} is at {n}, which is not normal.", "fr": "{name} est à {n}, ce n'est pas normal.", "de": "{name} zeigt {n}, das ist nicht normal.", "es": "{name} marca {n}, y no es lo normal.", "nl": "{name} staat op {n}, dat is niet normaal."},
@@ -117,7 +122,7 @@ def say(n: dict[str, Any], language: str) -> str:
         th = n["thought"]
         if th["kind"] == "look":
             return str(th["say"])
-        key = f"b_{th['doing']}" if th["kind"] == "against" else f"b_{th['kind']}"
+        key = f"b_{th['doing']}" if th["kind"] == "against" else f"b_{th['slow']}" if th["kind"] == "slow" else f"b_{th['kind']}"
         some = _join([x["name"] for x in things[:3]], language)
         return w(key, language, name=some, time=_since(int((dt_util.utcnow().timestamp() - float(th.get("since") or 0)) // 60), language), n=th.get("value"))
     if kind == "note":

@@ -517,7 +517,7 @@ def read(s: Setting, layout: dict[str, Any]) -> Any:
     if s.path == ("screensaver",):
         if not raw:
             return "Off"
-        kind = "Cards" if "cards" in raw else "Photos" if "photos" in raw or "media" in raw or "album" in raw else "Clock"
+        kind = "Studio Sense" if raw.get("sense") else "Cards" if "cards" in raw else "Photos" if "photos" in raw or "media" in raw or "album" in raw else "Clock"
         return f"{kind}, after {raw.get('minutes', 5)} min"
     if raw is None:
         raw = s.default

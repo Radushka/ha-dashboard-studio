@@ -25,6 +25,7 @@ Free and Pro: everyone sees the ideas and can keep one habit. Pro keeps as many 
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -45,6 +46,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_chang
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .brain_auto import Rules
 from .const import PRO, STORAGE_VERSION
 
 _LOGGER = logging.getLogger(__name__)
@@ -104,6 +106,26 @@ class Change:
     state: str
     # "person" (an app or a voice), "other" (a wall switch, a remote), or "auto" (an automation or a script).
     by: str
+
+
+# A light group's lamps, and lamps that answer through their own bridge, report a moment after the group itself.
+ECHO_S = 5
+
+
+def mark_echoes(changes: dict[str, list[Change]]) -> None:
+    """The lamps of a group an automation changed say so themselves, as if a wall switch did it. They follow the group."""
+    moments = sorted((c.at, c.state) for rows in changes.values() for c in rows if c.by == "auto")
+    times = [m[0] for m in moments]
+    for rows in changes.values():
+        for c in rows:
+            if c.by != "other":
+                continue
+            i = bisect_left(times, c.at - ECHO_S)
+            while i < len(times) and times[i] <= c.at + ECHO_S:
+                if moments[i][1] == c.state:
+                    c.by = "auto"
+                    break
+                i += 1
 
 
 def _local(ts: float) -> datetime:
@@ -529,17 +551,26 @@ class Habits:
             out: dict[str, list[Change]] = defaultdict(list)
             names = {f"e{i}": e for i, e in enumerate(ids)}
             q = text(
-                "SELECT sm.entity_id, s.state, s.last_updated_ts, s.context_user_id_bin, s.context_parent_id_bin "
+                "SELECT sm.entity_id, s.state, s.last_updated_ts, s.context_user_id_bin, s.context_parent_id_bin, s.context_id_bin "
                 "FROM states s JOIN states_meta sm ON s.metadata_id = sm.metadata_id "
                 f"WHERE sm.entity_id IN ({', '.join(':' + k for k in names)}) AND s.last_updated_ts >= :start "
                 "AND (s.last_changed_ts IS NULL OR s.last_changed_ts = s.last_updated_ts) "
                 "ORDER BY s.last_updated_ts"
             )
+            # An automation that starts by the clock or the sun has no parent: its changes carry the automation's own
+            # context, which the automation writes on itself as it runs.
+            ran = text(
+                "SELECT s.context_id_bin FROM states s JOIN states_meta sm ON s.metadata_id = sm.metadata_id "
+                "WHERE (sm.entity_id LIKE 'automation.%' OR sm.entity_id LIKE 'script.%') AND s.last_updated_ts >= :start "
+                "AND s.context_id_bin IS NOT NULL"
+            )
             with session_scope(hass=self.hass, read_only=True) as session:
-                for eid, state, ts, user, parent in session.execute(q, {**names, "start": start_ts}):
+                runs = {bytes(row[0]) for row in session.execute(ran, {"start": start_ts})}
+                for eid, state, ts, user, parent, own in session.execute(q, {**names, "start": start_ts}):
                     if ts is None or state in (None, "unavailable", "unknown"):
                         continue
-                    out[eid].append(Change(float(ts), str(state), "auto" if parent else "person" if user else "other"))
+                    out[eid].append(Change(float(ts), str(state), "auto" if parent or (own and not user and bytes(own) in runs) else "person" if user else "other"))
+            mark_echoes(out)
             return out
 
         def plain() -> dict[str, list[Change]]:
@@ -620,6 +651,9 @@ class Habits:
                 return entity_id.split(".")[0] in ("light", "switch", "cover")
 
             found = [f for f in find_time_habits(thing_changes, days, self._sun_minute, sun_ok) if self._allowed(f["entity_id"], f["action"])]
+            # The home's own automations already do this at that time, whatever the history says about who did it.
+            rules = Rules(self.hass)
+            found = [f for f in found if not rules.does_at(f["entity_id"], f["action"], f["minute"])]
             ideas += merge_time_habits(found)
             trig_moments: dict[str, list[tuple[float, bool]]] = {}
             for t in triggers:
