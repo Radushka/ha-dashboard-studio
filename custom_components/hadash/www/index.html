@@ -28,37 +28,55 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Dashboard" />
-    <script type="module" crossorigin src="./assets/main-C1mNyb2I.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/ownMic-CyQUkWmW.js">
-    <link rel="modulepreload" crossorigin href="./assets/KidsPicture-BNoZVjWZ.js">
+    <script type="module" crossorigin src="./assets/main-C8payq2j.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/ownMic-9WaHLJdl.js">
+    <link rel="modulepreload" crossorigin href="./assets/KidsPicture-CD10FfVB.js">
     <link rel="modulepreload" crossorigin href="./assets/nativeFetch-D5smS-iQ.js">
-    <link rel="modulepreload" crossorigin href="./assets/tabletHome-BeFAGw99.js">
-    <link rel="modulepreload" crossorigin href="./assets/tabletUi.svelte-CGO2BxEC.js">
+    <link rel="modulepreload" crossorigin href="./assets/tabletHome-CSYBIsGY.js">
+    <link rel="modulepreload" crossorigin href="./assets/tabletUi.svelte-BjXPGdPC.js">
     <link rel="modulepreload" crossorigin href="./assets/common-SEPRVWK7.js">
-    <link rel="modulepreload" crossorigin href="./assets/hue-x8Jxu_3P.js">
-    <link rel="modulepreload" crossorigin href="./assets/sonos-BB16DCyj.js">
-    <link rel="modulepreload" crossorigin href="./assets/wiz-Pk9_9-8r.js">
-    <link rel="modulepreload" crossorigin href="./assets/lutron-BeirkU-O.js">
-    <link rel="modulepreload" crossorigin href="./assets/homekit-DYJcBQ10.js">
-    <link rel="modulepreload" crossorigin href="./assets/lifx-BbVAVYMR.js">
-    <link rel="modulepreload" crossorigin href="./assets/dirigera-CisNDrNI.js">
-    <link rel="modulepreload" crossorigin href="./assets/onvif-LsWIS0hb.js">
-    <link rel="modulepreload" crossorigin href="./assets/kasa-BjrahBjD.js">
-    <link rel="modulepreload" crossorigin href="./assets/govee-ZKlt-iWV.js">
+    <link rel="modulepreload" crossorigin href="./assets/hue-DA6l3HI_.js">
+    <link rel="modulepreload" crossorigin href="./assets/sonos-ClJMK643.js">
+    <link rel="modulepreload" crossorigin href="./assets/wiz-CKZvZqX4.js">
+    <link rel="modulepreload" crossorigin href="./assets/lutron-tDHBjppF.js">
+    <link rel="modulepreload" crossorigin href="./assets/homekit-CeGPB9aC.js">
+    <link rel="modulepreload" crossorigin href="./assets/lifx-BXYXSF4i.js">
+    <link rel="modulepreload" crossorigin href="./assets/dirigera-BmuDeqDK.js">
+    <link rel="modulepreload" crossorigin href="./assets/onvif-C3U9_bfI.js">
+    <link rel="modulepreload" crossorigin href="./assets/kasa-CeewtKkT.js">
+    <link rel="modulepreload" crossorigin href="./assets/govee-Dejc9DKK.js">
     <link rel="modulepreload" crossorigin href="./assets/can-CNiLUiKb.js">
-    <link rel="modulepreload" crossorigin href="./assets/soundtouch-DGXfAx7F.js">
-    <link rel="modulepreload" crossorigin href="./assets/cast-Z7GMPn6d.js">
-    <link rel="modulepreload" crossorigin href="./assets/ble-DtNpqOnr.js">
-    <link rel="modulepreload" crossorigin href="./assets/nanoleaf-CAHCRlwJ.js">
-    <link rel="modulepreload" crossorigin href="./assets/tabletPro.svelte-DJyWSupe.js">
-    <link rel="modulepreload" crossorigin href="./assets/tabletSyncRun-BDNV0IcT.js">
-    <link rel="modulepreload" crossorigin href="./assets/windowCamera-BkjvGNmc.js">
+    <link rel="modulepreload" crossorigin href="./assets/soundtouch-Cw6834Xl.js">
+    <link rel="modulepreload" crossorigin href="./assets/cast-p_we3SPQ.js">
+    <link rel="modulepreload" crossorigin href="./assets/ble-D2PodxNg.js">
+    <link rel="modulepreload" crossorigin href="./assets/nanoleaf-VcIiYM-9.js">
+    <link rel="modulepreload" crossorigin href="./assets/soloEars-DsBV-MjH.js">
+    <link rel="modulepreload" crossorigin href="./assets/tabletPro.svelte-DzDOSf6s.js">
+    <link rel="modulepreload" crossorigin href="./assets/tabletSyncRun-DWn1TD3V.js">
+    <link rel="modulepreload" crossorigin href="./assets/windowCamera-BF4a05wQ.js">
     <link rel="modulepreload" crossorigin href="./assets/planes-BtE51wxY.js">
-    <link rel="modulepreload" crossorigin href="./assets/rental.svelte-DqSz-jqF.js">
+    <link rel="modulepreload" crossorigin href="./assets/rental.svelte-hxo0ybI_.js">
     <link rel="stylesheet" crossorigin href="./assets/KidsPicture-QGgce3P4.css">
-    <link rel="stylesheet" crossorigin href="./assets/main-D0YIjg82.css">
+    <link rel="stylesheet" crossorigin href="./assets/main-DG5U_zON.css">
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      // A wall must never stay blank. A screen that opens in the seconds when an update replaces the files can miss
+      // one of them, or get half of it. When everything has loaded (or failed) and the page is still empty, ask for
+      // each file again, past the browser's copy, and start over. Waits longer each time: 8 s, 16 s, up to 2 minutes.
+      addEventListener("load", function () {
+        var key = "hadash.blank";
+        var tries = 0;
+        try { tries = Number(sessionStorage.getItem(key)) || 0; } catch (e) {}
+        setTimeout(function () {
+          var store = function (n) { try { n ? sessionStorage.setItem(key, n) : sessionStorage.removeItem(key); } catch (e) {} };
+          if (document.getElementById("app").childElementCount) return store(0);
+          store(tries + 1);
+          var files = [].map.call(document.querySelectorAll("script[src], link[rel=stylesheet], link[rel=modulepreload]"), function (f) { return f.src || f.href; });
+          Promise.all(files.map(function (f) { return fetch(f, { cache: "reload" }).catch(function () {}); })).then(function () { location.reload(); });
+        }, Math.min(120, 8 * Math.pow(2, tries)) * 1000);
+      });
+    </script>
   </body>
 </html>

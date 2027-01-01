@@ -83,6 +83,10 @@ QUIET_SHADE_S = 2 * 60
 WAIT_ROOM_S = 30 * 60
 LEARN_AT = (4, 20)
 START_LEARN_S = 10 * 60
+# The days are this close (seconds) to the same time, or to the sun's: a clock did it.
+CLOCK_S = 40
+# Raised when the rules for an idea change, so an update does not show an idea of the old rules until the next night.
+RULES = 2
 MAX_ENTITIES = 160
 
 SKIP_ID = re.compile(r"tablet|phone|iphone|ipad|fire_hd|watch|pixel|galaxy|macbook|screen|kiosk|hadash|backlight|led_indicator|child_lock|do_not_disturb", re.I)
@@ -191,6 +195,28 @@ def _best_window(per_day: dict[date, list[int]]) -> tuple[float, dict[date, int]
     return float(centre), matched
 
 
+def by_a_clock(moments: dict[date, float]) -> bool:
+    """Every day to the minute, or as the sun moves: a clock did this, for example the lamp maker's own app, which Home
+    Assistant cannot see. A person is some minutes earlier or later. moments: each day's time."""
+    if len(moments) < 5:
+        return False
+    days = sorted(moments)
+    # The time on the wall, and the time without the clock change in spring and autumn, which the sun does not know.
+    for zone in (lambda ts: dt_util.as_local(dt_util.utc_from_timestamp(ts)), dt_util.utc_from_timestamp):
+        clock = [(d - days[0]).days for d in days]
+        # Counted from half a day before the first one, so midnight is never in between.
+        first = zone(moments[days[0]])
+        shift = first.hour * 3600 + first.minute * 60 - 43200
+        secs = [((t := zone(moments[d])).hour * 3600 + t.minute * 60 + t.second - shift) % 86400 for d in days]
+        # The line these days lie on: how much later each day is, and how far the days are from that.
+        slope = statistics.median((secs[y] - secs[x]) / (clock[y] - clock[x]) for x in range(len(days)) for y in range(x + 1, len(days)))
+        rest = [v - slope * c for c, v in zip(clock, secs)]
+        middle = statistics.median(rest)
+        if abs(slope) <= 240 and statistics.median(abs(v - middle) for v in rest) <= CLOCK_S:
+            return True
+    return False
+
+
 def find_time_habits(
     changes: dict[str, list[Change]],
     days: list[date],
@@ -206,6 +232,7 @@ def find_time_habits(
     for entity_id, rows in changes.items():
         by_action: dict[str, dict[str, dict[date, list[int]]]] = defaultdict(lambda: {"person": defaultdict(list), "auto": defaultdict(list)})
         last = None
+        exact: dict[tuple[str, date, int], float] = {}
         for c in rows:
             if c.state == last:
                 continue
@@ -215,6 +242,9 @@ def find_time_habits(
                 continue
             d, m = day_and_minute(c.at)
             by_action[action]["auto" if c.by == "auto" else "person"][d].append(m)
+            # A tap on a screen has a name: that is a person, however punctual.
+            if c.by == "other":
+                exact.setdefault((action, d, m), c.at)
         for action, sides in by_action.items():
             person, auto = sides["person"], sides["auto"]
             taken: list[str] = []
@@ -241,6 +271,8 @@ def find_time_habits(
                 auto_near = sum(1 for d in set_days if any(abs(m - centre) <= WINDOW for m in auto.get(d, [])))
                 if auto_near >= AUTO_DAYS:
                     continue
+                if by_a_clock({d: exact[action, d, m] for d, m in matched.items() if (action, d, m) in exact}):
+                    break
                 item: dict[str, Any] = {
                     "kind": "time",
                     "entity_id": entity_id,
@@ -409,12 +441,14 @@ class Habits:
         self.habits = list(data.get("habits", []))
         self.ideas = list(data.get("ideas", []))
         self.declined = {k: float(v) for k, v in data.get("declined", {}).items()}
-        self.learned_at = float(data.get("learned_at", 0))
+        self.learned_at = float(data.get("learned_at", 0)) if data.get("rules") == RULES else 0.0
+        if not self.learned_at:
+            self.ideas = []
         self.days_known = int(data.get("days_known", 0))
 
     def _save(self) -> None:
         self._store.async_delay_save(
-            lambda: {"habits": self.habits, "ideas": self.ideas, "declined": self.declined, "learned_at": self.learned_at, "days_known": self.days_known},
+            lambda: {"habits": self.habits, "ideas": self.ideas, "declined": self.declined, "learned_at": self.learned_at, "days_known": self.days_known, "rules": RULES},
             2,
         )
 

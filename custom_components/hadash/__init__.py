@@ -74,7 +74,7 @@ from .layout import LayoutStore
 from .news import async_register as async_register_news
 from .planes import async_register as async_register_planes
 from .radar import async_register as async_register_radar
-from .pages import FreshPageView
+from .pages import AssetView, FreshPageView
 from .hand_model import async_setup_hand_model
 from .license import ProManager
 from .photos import PhotoView
@@ -275,7 +275,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async_setup_hand_model(hass)
     # The pages first, with "no-cache", so a browser never keeps an old studio.html after an update.
     hass.http.register_view(FreshPageView())
-    # Everything else: the asset files have a hash in their names.
+    hass.http.register_view(AssetView())
+    # Everything else (icons, the wall app, sounds).
     await hass.http.async_register_static_paths([StaticPathConfig(URL_BASE, str(WWW), False)])
     return True
 
