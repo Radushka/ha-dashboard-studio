@@ -85,8 +85,10 @@ LEARN_AT = (4, 20)
 START_LEARN_S = 10 * 60
 # The days are this close (seconds) to the same time, or to the sun's: a clock did it.
 CLOCK_S = 40
+# More often than this on a usual day (a door that locks itself): one of those times is no habit.
+OFTEN = 4
 # Raised when the rules for an idea change, so an update does not show an idea of the old rules until the next night.
-RULES = 2
+RULES = 3
 MAX_ENTITIES = 160
 
 SKIP_ID = re.compile(r"tablet|phone|iphone|ipad|fire_hd|watch|pixel|galaxy|macbook|screen|kiosk|hadash|backlight|led_indicator|child_lock|do_not_disturb", re.I)
@@ -258,6 +260,8 @@ def find_time_habits(
                     continue
                 per_day = {d: person[d] for d in set_days if person.get(d)}
                 if len(per_day) < least:
+                    continue
+                if statistics.median(len(ms) for ms in per_day.values()) > OFTEN:
                     continue
                 centre, matched = _best_window(per_day)
                 if len(matched) < least or len(matched) / len(set_days) < share:

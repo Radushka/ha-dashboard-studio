@@ -59,6 +59,13 @@ KEY = "hadash_eufy_live"
 ALREADY = "already_running"
 # The last screen left: the camera sleeps after this wait, unless a screen comes back.
 GRACE_S = 8.0
+# Least time between a stop and the next start of the same camera. The Eufy add-on says "stopped" before it is, and a
+# start sent too soon left it answering "already running" with no video until it restarted (the doorbell, 1 Jan 2027:
+# the Cameras page opened and closed ten times in a row).
+STOP_GAP_S = 3.0
+# A start nobody asked for by hand (a page that opens, a fresh picture) waits this long, so a page that only flashes
+# by wakes no camera at all.
+SETTLE_S = 1.5
 # A wake that gives no video in this time counts as failed.
 WAKE_S = 20.0
 # Pauses between tries after a failed wake; after the last one the owner rests and tries once a minute.
@@ -279,9 +286,11 @@ class Links:
 
 
 class Viewer:
-    def __init__(self, send: Callable[[dict[str, Any]], None], picture: bool, warm: bool = False) -> None:
+    def __init__(self, send: Callable[[dict[str, Any]], None], picture: bool, warm: bool = False, auto: bool = False) -> None:
         self.send = send
         self.picture = picture
+        # Nobody asked by hand: a page that opened, a fresh picture, or a warm start.
+        self.auto = auto
         # A warm start (the Cameras page's next camera, started early): ranks as a picture, and gives way at once
         # when its HomeBase is busy, so it never ends or delays a video that someone watches.
         self.warm = warm
@@ -302,19 +311,25 @@ class Live:
         self.held_until = 0.0
         self.next_viewer = 0
         self.early_at = -EARLY_GAP_S  # not 0: this clock starts at 0 when the machine starts, and a ring then was missed
-        self.woke_at = 0.0
+        self.woke_at = -WAKE_S
         self.live_at = 0.0
         self.fails: list[float] = []
         self.dry_since = 0.0
         self.dry_checked = 0.0
         self.dries = 0
+        self.stopped_at = -STOP_GAP_S
+        self.joined_at = 0.0
 
     # The screens
 
-    def join(self, send: Callable[[dict[str, Any]], None], picture: bool = False, warm: bool = False) -> Callable[[], None]:
+    def join(
+        self, send: Callable[[dict[str, Any]], None], picture: bool = False, warm: bool = False, auto: bool = False
+    ) -> Callable[[], None]:
         self.next_viewer += 1
         viewer = self.next_viewer
-        self.viewers[viewer] = Viewer(send, picture or warm, warm)
+        if not self.viewers:
+            self.joined_at = time.monotonic()
+        self.viewers[viewer] = Viewer(send, picture or warm, warm, auto or picture or warm)
         send(self.message())
         self._ensure_running()
 
@@ -335,6 +350,14 @@ class Live:
     def watched(self) -> bool:
         """Someone looks at the video (not only a fresh picture)."""
         return any(not v.picture for v in self.viewers.values()) or time.monotonic() < self.held_until
+
+    def too_soon(self) -> float:
+        """Seconds to wait before a start may be sent: after a stop, and while only a passing page asks."""
+        now = time.monotonic()
+        wait = self.stopped_at + STOP_GAP_S - now
+        if now >= self.held_until and all(v.auto for v in self.viewers.values()):
+            wait = max(wait, self.joined_at + SETTLE_S - now)
+        return max(0.0, wait)
 
     def rank(self) -> tuple[int, float]:
         """Who gets the HomeBase: someone watching beats a picture wake; then the newest tap wins."""
@@ -491,7 +514,7 @@ class Live:
         stop, so the log stays quiet."""
         until = self.woke_at + WAKE_S
         while not self.streaming() and time.monotonic() < until and not self.wanted():
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.2)
         if self.wanted() or not self.streaming():
             return
         # Home Assistant may still say "streaming" after Eufy ended the video (the integration misses that news).
@@ -508,6 +531,8 @@ class Live:
         except Exception as err:  # noqa: BLE001
             if not _not_running(err):
                 _LOGGER.debug("%s: stop failed: %s", self.entity_id, err)
+        finally:
+            self.stopped_at = time.monotonic()
 
     def _ensure_running(self) -> None:
         if self.task is None or self.task.done():
@@ -557,6 +582,9 @@ class Live:
                     await self._failed()
                 self.live_at = 0.0
                 self._say("waking" if self.step in ("sleeping", "waking", "busy") else "retrying")
+                if (wait := self.too_soon()) > 0:
+                    await asyncio.sleep(min(wait, 0.25))
+                    continue
                 if await self._wake(way):
                     tries = 0
                     self.why = ""
@@ -963,7 +991,7 @@ def ws_eufy_live(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         send({**live.message(), "step": "resting", "why": "battery", "gave_up": True})
         connection.subscriptions[msg["id"]] = lambda: None
         return
-    connection.subscriptions[msg["id"]] = live.join(send, msg["picture"], msg["warm"])
+    connection.subscriptions[msg["id"]] = live.join(send, msg["picture"], msg["warm"], msg["auto"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hadash/eufy/pictures"})
